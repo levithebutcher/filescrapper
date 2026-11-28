@@ -40,6 +40,11 @@ else:
         "tapecontent",
         "shavetape",
         "scloud.online",
+        "tapeadsenjoyer",
+        "watchadsontape",
+        "tapeblocker",
+        "adblockeronstape",
+        "advertape",
         # LPlayGo / iPlayGo / LuluStream & Mirrors
         "lplaygo",
         "iplaygo",

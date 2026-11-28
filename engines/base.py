@@ -101,6 +101,11 @@ STREAMTAPE_MIRRORS = (
     "tapecontent",
     "shavetape",
     "scloud.online",
+    "tapeadsenjoyer",
+    "watchadsontape",
+    "tapeblocker",
+    "adblockeronstape",
+    "advertape",
 )
 
 LPLAYGO_MIRRORS = (
@@ -175,7 +180,7 @@ def _is_streaming_link(url: str) -> bool:
             return True
         if "/processed/" in u_low and ".mp4" in u_low:
             return True
-        return any(sd in domain for sd in STREAMING_DOMAINS)
+        return any(sd in domain for sd in STREAMING_DOMAINS) or any(m in domain for m in STREAMTAPE_MIRRORS)
     except Exception:
         return False
 
@@ -231,47 +236,50 @@ PROVIDER_PRIORITY = [
 ]
 
 
+_HOST_RULES: tuple[tuple[tuple[str, ...], str, str], ...] = (
+    (STREAMTAPE_MIRRORS, "streamtape", "🎬 Streamtape"),
+    (("vidara",), "vidara", "⚡ Vidara"),
+    (("streamfile",), "streamfiles", "📥 Streamfiles"),
+    (LPLAYGO_MIRRORS, "iplaygo", "▶️ iPlayGo"),
+    (ABSTREAM_MIRRORS, "abstream", "📺 ABStream"),
+    (("uqload",), "uqload", "⚡ Uqload"),
+    (("streamcash",), "streamcash", "💰 Streamcash"),
+    (DOOD_MIRRORS, "doodstream", "🎥 Doodstream"),
+    (STREAMWISH_MIRRORS, "streamwish", "✨ Streamwish"),
+    (FILELIONS_MIRRORS, "filelions", "🦁 Filelions"),
+    (("dropload",), "dropload", "📦 Dropload"),
+    (MIXDROP_MIRRORS, "mixdrop", "💧 Mixdrop"),
+    (("streamruby",), "streamruby", "💎 Streamruby"),
+    (("cloudfam",), "cloudfam", "☁️ Cloudfam"),
+)
+
+
+def _classify_host(url: str) -> tuple[str, str]:
+    """Classify URL into canonical (host_key, display_name), honoring provider domains over filename suffixes."""
+    u_low = url.lower()
+    clean_path = u_low.split("?")[0]
+    domain = urlparse(url).netloc.lower()
+
+    if clean_path.endswith(".zip") or "/downloads/" in u_low:
+        return "direct_zip", "📦 Download ZIP"
+    if "mmsvibex" in domain or "/processed/" in u_low:
+        return "direct_mp4", "⚡ Direct MP4"
+
+    for patterns, key, label in _HOST_RULES:
+        if any(p in domain for p in patterns):
+            return key, label
+
+    if clean_path.endswith(".mp4"):
+        return "direct_mp4", "⚡ Direct MP4"
+
+    clean = domain.replace("www.", "").split(".")[0]
+    return clean, f"🎬 {clean.capitalize()}"
+
+
 def get_host_display_name(url: str) -> str:
     """Get clean emoji-badge display name for a streaming provider."""
     try:
-        u_low = url.lower()
-        clean_path = u_low.split("?")[0]
-        domain = urlparse(url).netloc.lower()
-        if "mmsvibex" in domain or clean_path.endswith(".mp4") or "/processed/" in u_low:
-            return "⚡ Direct MP4"
-        elif clean_path.endswith(".zip") or "/downloads/" in u_low:
-            return "📦 Download ZIP"
-        elif any(m in domain for m in STREAMTAPE_MIRRORS):
-            return "🎬 Streamtape"
-        elif "vidara" in domain:
-            return "⚡ Vidara"
-        elif "streamfile" in domain:
-            return "📥 Streamfiles"
-        elif any(m in domain for m in LPLAYGO_MIRRORS):
-            return "▶️ iPlayGo"
-        elif any(m in domain for m in ABSTREAM_MIRRORS):
-            return "📺 ABStream"
-        elif "uqload" in domain:
-            return "⚡ Uqload"
-        elif "streamcash" in domain:
-            return "💰 Streamcash"
-        elif any(m in domain for m in DOOD_MIRRORS):
-            return "🎥 Doodstream"
-        elif any(m in domain for m in STREAMWISH_MIRRORS):
-            return "✨ Streamwish"
-        elif any(m in domain for m in FILELIONS_MIRRORS):
-            return "🦁 Filelions"
-        elif "dropload" in domain:
-            return "📦 Dropload"
-        elif any(m in domain for m in MIXDROP_MIRRORS):
-            return "💧 Mixdrop"
-        elif "streamruby" in domain:
-            return "💎 Streamruby"
-        elif "cloudfam" in domain:
-            return "☁️ Cloudfam"
-        else:
-            clean = domain.replace("www.", "").split(".")[0].capitalize()
-            return f"🎬 {clean}"
+        return _classify_host(url)[1]
     except Exception:
         return "🎬 Watch Video"
 
@@ -279,43 +287,7 @@ def get_host_display_name(url: str) -> str:
 def get_host_key(url: str) -> str:
     """Extract standard key for a streaming provider (e.g. streamtape, vidara)."""
     try:
-        u_low = url.lower()
-        clean_path = u_low.split("?")[0]
-        domain = urlparse(url).netloc.lower()
-        if "mmsvibex" in domain or clean_path.endswith(".mp4") or "/processed/" in u_low:
-            return "direct_mp4"
-        elif clean_path.endswith(".zip") or "/downloads/" in u_low:
-            return "direct_zip"
-        elif any(m in domain for m in STREAMTAPE_MIRRORS):
-            return "streamtape"
-        elif "vidara" in domain:
-            return "vidara"
-        elif "streamfile" in domain:
-            return "streamfiles"
-        elif any(m in domain for m in LPLAYGO_MIRRORS):
-            return "iplaygo"
-        elif any(m in domain for m in ABSTREAM_MIRRORS):
-            return "abstream"
-        elif "uqload" in domain:
-            return "uqload"
-        elif "streamcash" in domain:
-            return "streamcash"
-        elif any(m in domain for m in DOOD_MIRRORS):
-            return "doodstream"
-        elif any(m in domain for m in STREAMWISH_MIRRORS):
-            return "streamwish"
-        elif any(m in domain for m in FILELIONS_MIRRORS):
-            return "filelions"
-        elif "dropload" in domain:
-            return "dropload"
-        elif any(m in domain for m in MIXDROP_MIRRORS):
-            return "mixdrop"
-        elif "streamruby" in domain:
-            return "streamruby"
-        elif "cloudfam" in domain:
-            return "cloudfam"
-        else:
-            return domain.replace("www.", "").split(".")[0]
+        return _classify_host(url)[0]
     except Exception:
         return "other"
 

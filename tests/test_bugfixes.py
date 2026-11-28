@@ -523,6 +523,41 @@ class TestBugFixes(unittest.IsolatedAsyncioTestCase):
         await callback_query_handler(MagicMock(callback_query=q_tc), context)
         self.assertEqual(context.user_data["awaiting_search_flow"]["plat"], "tc")
 
+    def test_tapeadsenjoyer_streamtape_mirror_with_mp4_suffix(self):
+        """Verify Streamtape mirror URLs ending in .mp4 classify as streamtape instead of direct_mp4."""
+        from engines.base import (
+            _is_streaming_link,
+            get_host_key,
+            get_host_display_name,
+            filter_links_by_preference,
+        )
+        from ui import format_post_card
+
+        mirror_mp4 = "https://tapeadsenjoyer.com/v/bGWxA0wR4QtxDK/My_Video2.mp4"
+        mirror_embed = "https://tapeadsenjoyer.com/e/bGWxA0wR4QtxDK"
+        other_host = "https://vidara.to/v/alt123"
+
+        self.assertTrue(_is_streaming_link(mirror_mp4))
+        self.assertTrue(_is_streaming_link(mirror_embed))
+        self.assertEqual(get_host_key(mirror_mp4), "streamtape")
+        self.assertEqual(get_host_display_name(mirror_mp4), "🎬 Streamtape")
+
+        badge, chosen, is_fallback = filter_links_by_preference([other_host, mirror_mp4], preferred_host="streamtape")
+        self.assertEqual(badge, "🎬 Streamtape")
+        self.assertEqual(chosen, [mirror_mp4])
+        self.assertFalse(is_fallback)
+
+        card = format_post_card(
+            {
+                "title": "Sample Clip",
+                "post_url": "https://dropmms.com/topic/1-sample/",
+                "streaming_links": [other_host, mirror_mp4],
+            },
+            user_pref="streamtape",
+        )
+        self.assertIn(mirror_mp4, card)
+        self.assertNotIn(other_host, card)
+
 
 if __name__ == "__main__":
     unittest.main()
