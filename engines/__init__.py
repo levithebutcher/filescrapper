@@ -29,7 +29,6 @@ from engines.base import (
     format_date_ist,
     check_date_filter_match,
     _is_posted_today,
-    resolve_cloudfam_url,
     _is_valid_thumbnail_url,
     _clean_highres_image_url,
     _extract_all_image_candidates,

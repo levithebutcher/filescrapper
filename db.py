@@ -7,6 +7,7 @@ Uses Python's standard sqlite3 library (zero external dependencies).
 
 import sqlite3
 import logging
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -15,16 +16,27 @@ logger = logging.getLogger(__name__)
 DB_PATH = Path(__file__).resolve().parent / "filescrapper.db"
 
 
-def get_connection() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH)
+@contextmanager
+def get_connection():
+    """Yield a managed SQLite connection that commits and always closes."""
+    conn = sqlite3.connect(DB_PATH, timeout=15.0)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def init_db():
     """Initialize database tables with indexes."""
     with get_connection() as conn:
         cursor = conn.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA synchronous=NORMAL")
 
         # 1. Connected Channels / Groups table
         cursor.execute(
@@ -150,19 +162,6 @@ def remove_channel(channel_id: int) -> bool:
             return cursor.rowcount > 0
     except Exception as e:
         logger.error(f"Error removing channel {channel_id}: {e}")
-        return False
-
-
-def set_channel_active(channel_id: int, is_active: bool) -> bool:
-    """Pause or resume auto-posting for a specific channel."""
-    try:
-        with get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute("UPDATE channels SET is_active = ? WHERE channel_id = ?", (1 if is_active else 0, channel_id))
-            conn.commit()
-            return True
-    except Exception as e:
-        logger.error(f"Error updating channel {channel_id} status: {e}")
         return False
 
 

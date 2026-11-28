@@ -7,12 +7,10 @@ Trending, Desi New, Desi Old, Tango Strip.
 """
 
 import re
-import html
 import json
 import logging
 import urllib.request
 from urllib.parse import urljoin, quote_plus
-from bs4 import BeautifulSoup
 
 from engines.base import (
     BaseEngine,

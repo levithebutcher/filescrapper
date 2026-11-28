@@ -6,10 +6,8 @@ and other WordPress-based lockers and tube blogs.
 """
 
 import re
-import html
 import logging
 from urllib.parse import urljoin, urlparse, quote_plus
-from bs4 import BeautifulSoup
 
 from engines.base import (
     BaseEngine,

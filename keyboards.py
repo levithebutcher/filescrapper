@@ -7,7 +7,7 @@ ALL callback_data strings are strictly preserved for 100% handler compatibility.
 """
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-from engines.base import filter_links_by_preference, PROVIDER_PRIORITY, get_host_display_name
+from engines.base import filter_links_by_preference
 from handlers.session import get_search_mode
 import db
 

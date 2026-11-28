@@ -11,7 +11,7 @@ from telegram.ext import ContextTypes
 
 import db
 import messages
-from config import BOT_NAME, OWNER_ID, DEFAULT_SEARCH_MODE
+from config import BOT_NAME, OWNER_ID
 from handlers.session import (
     get_search_mode,
     set_search_mode,

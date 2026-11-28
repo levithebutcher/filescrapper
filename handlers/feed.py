@@ -57,6 +57,18 @@ def _get_target_func(name: str, fallback):
     return fallback
 
 
+async def _edit_or_send_nav(bot, chat_id: int, status_msg, text: str):
+    """Show completion banner with persistent navigation keyboard via edit or fallback send."""
+    markup = get_navigation_keyboard()
+    try:
+        await status_msg.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
+    except Exception:
+        try:
+            await bot.send_message(chat_id=chat_id, text=text, parse_mode=ParseMode.HTML, reply_markup=markup)
+        except Exception:
+            pass
+
+
 async def today_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
     Fetch and deliver today's fresh uploads.
@@ -131,40 +143,31 @@ async def today_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
         target_proc_livecam = _get_target_func("process_livecam_scrape", process_livecam_scrape)
+        delivered_count = 0
         try:
-            for idx, v in enumerate(videos, start=1):
+            for v in videos:
                 if is_scrape_cancelled(chat_id):
                     logger.info(f"LiveCam scrape cancelled by user in chat {chat_id}")
                     await context.bot.send_message(
                         chat_id=chat_id,
-                        text=f"🛑 <b>Scrape stopped!</b> Delivered {idx-1}/{len(videos)} videos.",
+                        text=f"🛑 <b>Scrape stopped!</b> Delivered {delivered_count}/{len(videos)} videos.",
                         parse_mode=ParseMode.HTML,
                     )
                     break
                 await target_proc_livecam(context.bot, chat_id, v, user_id=user_id)
                 if is_scrape_cancelled(chat_id):
                     break
+                delivered_count += 1
                 await cancellable_sleep(POST_SEND_DELAY, chat_id)
         finally:
+            was_cancelled = is_scrape_cancelled(chat_id)
             end_scrape_for_chat(chat_id)
 
-        if not is_scrape_cancelled(chat_id):
-            try:
-                await status_msg.edit_text(
-                    f"<blockquote>✅ <b>Extraction Complete!</b>\n📹 Delivered: <b>{len(videos)}</b> videos</blockquote>",
-                    parse_mode=ParseMode.HTML,
-                    reply_markup=get_navigation_keyboard(),
-                )
-            except Exception:
-                try:
-                    await context.bot.send_message(
-                        chat_id=chat_id,
-                        text=f"<blockquote>✅ <b>Extraction Complete!</b>\n📹 Delivered: <b>{len(videos)}</b> videos</blockquote>",
-                        parse_mode=ParseMode.HTML,
-                        reply_markup=get_navigation_keyboard(),
-                    )
-                except Exception:
-                    pass
+        if not was_cancelled:
+            await _edit_or_send_nav(
+                context.bot, chat_id, status_msg,
+                f"<blockquote>✅ <b>Extraction Complete!</b>\n📹 Delivered: <b>{delivered_count}</b> videos</blockquote>",
+            )
         else:
             try:
                 await status_msg.delete()
@@ -179,24 +182,13 @@ async def today_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             await target_proc_topic(context.bot, chat_id, target_url, user_id=user_id)
         finally:
+            was_cancelled = is_scrape_cancelled(chat_id)
             end_scrape_for_chat(chat_id)
-        if not is_scrape_cancelled(chat_id):
-            try:
-                await status_msg.edit_text(
-                    "<blockquote>✅ <b>Extraction Complete!</b>\n🎬 Delivered: <b>1</b> topic</blockquote>",
-                    parse_mode=ParseMode.HTML,
-                    reply_markup=get_navigation_keyboard(),
-                )
-            except Exception:
-                try:
-                    await context.bot.send_message(
-                        chat_id=chat_id,
-                        text="<blockquote>✅ <b>Extraction Complete!</b>\n🎬 Delivered: <b>1</b> topic</blockquote>",
-                        parse_mode=ParseMode.HTML,
-                        reply_markup=get_navigation_keyboard(),
-                    )
-                except Exception:
-                    pass
+        if not was_cancelled:
+            await _edit_or_send_nav(
+                context.bot, chat_id, status_msg,
+                "<blockquote>✅ <b>Extraction Complete!</b>\n🎬 Delivered: <b>1</b> topic</blockquote>",
+            )
         else:
             try:
                 await status_msg.delete()
@@ -253,28 +245,31 @@ async def today_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
     target_proc_topic = _get_target_func("process_topic_scrape", process_topic_scrape)
+    delivered_count = 0
     try:
-        for idx, t in enumerate(topics, start=1):
+        for t in topics:
             if is_scrape_cancelled(chat_id):
                 logger.info(f"Today scrape cancelled by user in chat {chat_id}")
                 await context.bot.send_message(
                     chat_id=chat_id,
-                    text=f"🛑 <b>Today scrape stopped!</b> Sent {idx-1}/{len(topics)} posts.",
+                    text=f"🛑 <b>Today scrape stopped!</b> Sent {delivered_count}/{len(topics)} posts.",
                     parse_mode=ParseMode.HTML,
                 )
                 break
             await target_proc_topic(context.bot, chat_id, t["url"], user_id=user_id)
             if is_scrape_cancelled(chat_id):
                 break
+            delivered_count += 1
             await cancellable_sleep(POST_SEND_DELAY, chat_id)
     finally:
+        was_cancelled = is_scrape_cancelled(chat_id)
         end_scrape_for_chat(chat_id)
 
-    if not is_scrape_cancelled(chat_id):
+    if not was_cancelled:
         try:
             await context.bot.send_message(
                 chat_id=chat_id,
-                text=f"<blockquote>✅ <b>Extraction Complete!</b>\n📁 Delivered: <b>{len(topics)}</b> topics</blockquote>",
+                text=f"<blockquote>✅ <b>Extraction Complete!</b>\n📁 Delivered: <b>{delivered_count}</b> topics</blockquote>",
                 parse_mode=ParseMode.HTML,
                 reply_markup=get_navigation_keyboard(),
             )

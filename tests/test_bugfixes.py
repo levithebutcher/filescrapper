@@ -468,6 +468,61 @@ class TestBugFixes(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(stop_msgs), 1)
         self.assertIn("Delivered: <b>0</b>", stop_msgs[0])
 
+    def test_fetch_url_fails_fast_on_404(self):
+        """Verify _fetch_url does not retry multiple CF browser impersonations on permanent 404 misses."""
+        import requests
+        from engines.base import _fetch_url
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 404
+        mock_resp.raise_for_status.side_effect = requests.exceptions.HTTPError("404 Not Found")
+        mock_session = MagicMock()
+        mock_session.get.return_value = mock_resp
+
+        with patch("engines.base.get_cffi_session", return_value=mock_session):
+            with self.assertRaises(requests.exceptions.HTTPError):
+                _fetch_url("https://leakedzone.com/missing-profile", timeout=5)
+            self.assertEqual(mock_session.get.call_count, 1)
+
+    def test_db_connection_closes_on_context_exit(self):
+        """Verify db.get_connection closes the underlying sqlite3 connection when exiting context."""
+        import sqlite3
+        with db.get_connection() as conn:
+            conn.execute("SELECT 1")
+        with self.assertRaises(sqlite3.ProgrammingError):
+            conn.execute("SELECT 1")
+
+    async def test_modular_callback_subrouters_dispatch(self):
+        """Verify split callback sub-routers (lz, kvs, tc, desi, mms) dispatch cleanly."""
+        from handlers.callbacks import callback_query_handler
+
+        context = MagicMock()
+        context.user_data = {}
+
+        # Desi search prompt
+        q_desi = AsyncMock()
+        q_desi.data = "desi_search"
+        q_desi.message.chat_id = 12345
+        q_desi.message.message_id = 10
+        await callback_query_handler(MagicMock(callback_query=q_desi), context)
+        self.assertEqual(context.user_data["awaiting_search_flow"]["plat"], "desi")
+
+        # X-Video model hub
+        q_xv = AsyncMock()
+        q_xv.data = "xvid_mdl:sample-creator"
+        q_xv.message.chat_id = 12345
+        q_xv.message.message_id = 11
+        await callback_query_handler(MagicMock(callback_query=q_xv), context)
+        self.assertIn("X-Video Tube", q_xv.edit_message_text.call_args[0][0])
+
+        # ThotChicks search prompt
+        q_tc = AsyncMock()
+        q_tc.data = "tc_search"
+        q_tc.message.chat_id = 12345
+        q_tc.message.message_id = 12
+        await callback_query_handler(MagicMock(callback_query=q_tc), context)
+        self.assertEqual(context.user_data["awaiting_search_flow"]["plat"], "tc")
+
 
 if __name__ == "__main__":
     unittest.main()

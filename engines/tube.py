@@ -6,10 +6,8 @@ supporting direct CDN MP4, ZIP photo albums, and actor collections.
 """
 
 import re
-import html
 import logging
 from urllib.parse import urljoin, quote_plus
-from bs4 import BeautifulSoup
 
 from engines.base import (
     BaseEngine,
@@ -18,7 +16,6 @@ from engines.base import (
     _fetch_soup,
     _clean_highres_image_url,
     extract_tags_and_quality,
-    format_date_ist,
 )
 
 logger = logging.getLogger(__name__)

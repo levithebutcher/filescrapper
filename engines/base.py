@@ -6,11 +6,11 @@ image handling, and slicing utilities.
 
 import re
 import io
-import html
 import logging
+import threading
 from enum import Enum
 from datetime import datetime, timezone, timedelta
-from urllib.parse import urljoin, urlparse, quote, quote_plus
+from urllib.parse import urljoin, urlparse
 from PIL import Image
 import requests
 from requests.adapters import HTTPAdapter
@@ -22,15 +22,8 @@ try:
     from curl_cffi import requests as cffi_requests
     HAS_CURL_CFFI = True
 except ImportError:
-    try:
-        import subprocess
-        import sys
-        subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "curl_cffi>=0.7.0"])
-        from curl_cffi import requests as cffi_requests
-        HAS_CURL_CFFI = True
-    except Exception:
-        cffi_requests = None
-        HAS_CURL_CFFI = False
+    cffi_requests = None
+    HAS_CURL_CFFI = False
 
 try:
     import cloudscraper
@@ -41,9 +34,6 @@ except ImportError:
 
 from config import (
     STREAMING_DOMAINS,
-    BASE_URL,
-    MAX_TITLE_LENGTH,
-    MAX_POSTS_PER_FORUM,
     REQUEST_TIMEOUT,
     PROXIES,
 )
@@ -87,12 +77,12 @@ def _create_session() -> requests.Session:
         session.proxies.update(PROXIES)
 
     retries = Retry(
-        total=3,
-        backoff_factor=1,
+        total=2,
+        backoff_factor=0.3,
         status_forcelist=[429, 500, 502, 503, 504],
         raise_on_status=False,
     )
-    adapter = HTTPAdapter(max_retries=retries, pool_connections=10, pool_maxsize=20)
+    adapter = HTTPAdapter(max_retries=retries, pool_connections=16, pool_maxsize=32)
     session.mount("http://", adapter)
     session.mount("https://", adapter)
     return session
@@ -397,49 +387,77 @@ def extract_tags_and_quality(title: str) -> tuple[str, list[str]]:
 _cffi_session = None
 
 
+_cffi_lock = threading.Lock()
+_CF_DOMAINS = ("livecamrips.to", "leakedzone.com", "omaal63.net", "desijugar.me", "gulabihub.com")
+_ANTIBOT_STATUSES = (403, 429, 503)
+
+
 def get_cffi_session():
-    """Get or create persistent curl_cffi Session with cookies preserved across requests."""
+    """Get or create persistent curl_cffi Session safely across worker threads."""
     global _cffi_session, HAS_CURL_CFFI, cffi_requests
     if _cffi_session is not None:
         return _cffi_session
 
-    if not HAS_CURL_CFFI:
-        try:
-            from curl_cffi import requests as cffi_req
-            cffi_requests = cffi_req
-            HAS_CURL_CFFI = True
-        except ImportError:
+    with _cffi_lock:
+        if _cffi_session is not None:
+            return _cffi_session
+        if not HAS_CURL_CFFI:
             try:
-                import subprocess
-                import sys
-                subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "curl_cffi>=0.7.0"])
                 from curl_cffi import requests as cffi_req
                 cffi_requests = cffi_req
                 HAS_CURL_CFFI = True
-            except Exception as e:
-                logger.warning(f"Could not initialize curl_cffi: {e}")
+            except ImportError:
                 return None
 
-    if HAS_CURL_CFFI and cffi_requests is not None:
+        if HAS_CURL_CFFI and cffi_requests is not None:
+            try:
+                _cffi_session = cffi_requests.Session(impersonate="chrome120")
+                if PROXIES:
+                    _cffi_session.proxies.update(PROXIES)
+                return _cffi_session
+            except Exception as e:
+                logger.debug(f"Failed to create cffi Session: {e}")
+                return None
+    return None
+
+
+def _try_cf_fetch(url: str, fetch_headers: dict, timeout: int, browsers: tuple[str, ...]):
+    """Try Cloudflare-aware transports; return response immediately on success or non-retryable 404."""
+    session = get_cffi_session()
+    if session:
+        for browser in browsers:
+            try:
+                resp = session.get(url, headers=fetch_headers, impersonate=browser, timeout=timeout)
+                if resp.status_code < 400 or resp.status_code in (400, 404, 410):
+                    return resp
+                logger.debug(f"curl_cffi ({browser}) returned status {resp.status_code} for {url}")
+            except Exception as e:
+                logger.debug(f"curl_cffi ({browser}) note for {url}: {e}")
+
+    if HAS_CLOUDSCRAPER:
         try:
-            _cffi_session = cffi_requests.Session(impersonate="chrome120")
-            if PROXIES:
-                _cffi_session.proxies.update(PROXIES)
-            return _cffi_session
+            scraper_inst = cloudscraper.create_scraper()
+            resp = scraper_inst.get(
+                url,
+                timeout=timeout,
+                headers=fetch_headers,
+                proxies=PROXIES if PROXIES else None,
+            )
+            if resp.status_code < 400 or resp.status_code in (400, 404, 410):
+                return resp
         except Exception as e:
-            logger.debug(f"Failed to create cffi Session: {e}")
-            return None
+            logger.debug(f"cloudscraper fetch note for {url}: {e}")
     return None
 
 
 def _fetch_url(url: str, timeout: int = REQUEST_TIMEOUT):
     """
     Intelligent multi-tier HTTP fetcher:
-    - Bypasses Cloudflare anti-bot 403 using persistent curl_cffi Session.
-    - Falls back to cloudscraper if curl_cffi is unavailable or fails.
-    - Uses robust requests.Session for standard sites with connection pooling.
+    - Uses persistent curl_cffi/cloudscraper for Cloudflare-protected targets.
+    - Immediately surfaces definitive 4xx misses (404/410) without slow fallback loops.
+    - Uses connection-pooled requests.Session with anti-bot upgrade on 403/429/503.
     """
-    is_cf_target = any(d in url.lower() for d in ["livecamrips.to", "leakedzone.com", "omaal63.net", "desijugar.me", "gulabihub.com"])
+    is_cf_target = any(d in url.lower() for d in _CF_DOMAINS)
 
     domain_match = re.search(r"https?://[^/]+", url)
     fetch_headers = dict(HEADERS)
@@ -447,55 +465,17 @@ def _fetch_url(url: str, timeout: int = REQUEST_TIMEOUT):
         fetch_headers["Referer"] = domain_match.group(0) + "/"
 
     if is_cf_target:
-        session = get_cffi_session()
-        if session:
-            for browser in ["chrome120", "chrome124", "safari17_0", "edge101"]:
-                try:
-                    resp = session.get(url, headers=fetch_headers, impersonate=browser, timeout=timeout)
-                    if resp.status_code < 400:
-                        return resp
-                    logger.debug(f"curl_cffi ({browser}) returned status {resp.status_code} for {url}")
-                except Exception as e:
-                    logger.debug(f"curl_cffi ({browser}) note for {url}: {e}")
-
-        if HAS_CLOUDSCRAPER:
-            try:
-                scraper = cloudscraper.create_scraper()
-                resp = scraper.get(
-                    url,
-                    timeout=timeout,
-                    headers=fetch_headers,
-                    proxies=PROXIES if PROXIES else None,
-                )
-                if resp.status_code < 400:
-                    return resp
-            except Exception as e:
-                logger.debug(f"cloudscraper fetch note for {url}: {e}")
+        cf_resp = _try_cf_fetch(url, fetch_headers, timeout, ("chrome120", "chrome124"))
+        if cf_resp is not None:
+            if cf_resp.status_code < 400:
+                return cf_resp
+            cf_resp.raise_for_status()
 
     resp = _session.get(url, headers=fetch_headers, timeout=timeout)
-    if resp.status_code == 403:
-        session = get_cffi_session()
-        if session:
-            for browser in ["chrome120", "chrome124"]:
-                try:
-                    cffi_resp = session.get(url, headers=fetch_headers, impersonate=browser, timeout=timeout)
-                    if cffi_resp.status_code < 400:
-                        return cffi_resp
-                except Exception:
-                    pass
-        if HAS_CLOUDSCRAPER:
-            try:
-                scraper = cloudscraper.create_scraper()
-                cs_resp = scraper.get(
-                    url,
-                    timeout=timeout,
-                    headers=fetch_headers,
-                    proxies=PROXIES if PROXIES else None,
-                )
-                if cs_resp.status_code < 400:
-                    return cs_resp
-            except Exception:
-                pass
+    if resp.status_code in _ANTIBOT_STATUSES:
+        cf_resp = _try_cf_fetch(url, fetch_headers, timeout, ("chrome120", "chrome124"))
+        if cf_resp is not None and cf_resp.status_code < 400:
+            return cf_resp
 
     resp.raise_for_status()
     return resp
@@ -917,67 +897,6 @@ def check_date_filter_match(
 def _is_posted_today(date_str: str | None, time_text: str | None, full_row_text: str | None = None) -> tuple[bool, bool]:
     """Check if post was made today."""
     return check_date_filter_match(date_str, time_text, date_filter="today", full_row_text=full_row_text)
-
-
-def resolve_cloudfam_url(url: str, timeout: int = 15) -> str | None:
-    """Resolve a cloudfam.io download page to its direct pre-signed S3 download URL."""
-    try:
-        session = requests.Session()
-        session.headers.update(HEADERS)
-        session.headers["Referer"] = "https://dropmms.com/"
-
-        resp = session.get(url, timeout=timeout, allow_redirects=True)
-        if resp.status_code != 200:
-            return None
-        soup = BeautifulSoup(resp.text, "html.parser")
-
-        next_a = soup.find("a", href=lambda h: h and "redirection" in h)
-        if not next_a:
-            return None
-        red0_url = urljoin(str(resp.url), next_a["href"])
-        resp2 = session.get(red0_url, timeout=timeout, allow_redirects=True)
-        if resp2.status_code != 200:
-            return None
-        soup2 = BeautifulSoup(resp2.text, "html.parser")
-
-        btn_free = soup2.find(id="cf-btn-free")
-        if not btn_free or not btn_free.get("href"):
-            return None
-        red1_url = urljoin(str(resp2.url), btn_free["href"])
-        resp3 = session.get(red1_url, timeout=timeout, allow_redirects=True)
-        if resp3.status_code != 200:
-            return None
-        soup3 = BeautifulSoup(resp3.text, "html.parser")
-
-        btn_upsell = soup3.find(id="free-btn")
-        if not btn_upsell or not btn_upsell.get("href"):
-            return None
-        upsell_url = urljoin(str(resp3.url), btn_upsell["href"])
-        resp4 = session.get(upsell_url, timeout=timeout, allow_redirects=True)
-        if resp4.status_code != 200:
-            return None
-        soup4 = BeautifulSoup(resp4.text, "html.parser")
-
-        btn_continue = soup4.find(id="free-continue")
-        if not btn_continue or not btn_continue.get("href"):
-            return None
-        step2_url = urljoin(str(resp4.url), btn_continue["href"])
-        resp5 = session.get(step2_url, timeout=timeout, allow_redirects=True)
-        if resp5.status_code != 200:
-            return None
-        soup5 = BeautifulSoup(resp5.text, "html.parser")
-
-        btn_dl = soup5.find(id="cf-dl-btn")
-        if not btn_dl or not btn_dl.get("href"):
-            return None
-        dl_handler_url = urljoin(str(resp5.url), btn_dl["href"])
-        resp_final = session.get(dl_handler_url, timeout=timeout, allow_redirects=True)
-        if resp_final.status_code == 200:
-            return str(resp_final.url)
-        return None
-    except Exception as e:
-        logger.warning(f"Error resolving cloudfam URL {url}: {e}")
-        return None
 
 
 def _is_valid_thumbnail_url(url: str) -> bool:

@@ -5,7 +5,6 @@ Supports DropMMS (dropmms.com), MMSTown (mmstown.com), and similar IPS forum ins
 """
 
 import re
-import html
 import logging
 from urllib.parse import urljoin, quote_plus
 from bs4 import BeautifulSoup
@@ -21,12 +20,9 @@ from engines.base import (
     UniversalDateResolver,
     _fetch_soup,
     _extract_all_image_candidates,
-    _is_streaming_link,
     _extract_streaming_links_from_html,
     extract_tags_and_quality,
-    format_date_ist,
     check_date_filter_match,
-    parse_to_ist,
 )
 
 logger = logging.getLogger(__name__)

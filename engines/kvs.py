@@ -9,10 +9,9 @@ Extracts direct CDN MP4 streams, quality tags, models, duration, and handles sor
 """
 
 import re
-import html
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urljoin, urlparse, quote_plus
-from bs4 import BeautifulSoup
 
 from engines.base import (
     BaseEngine,
@@ -21,7 +20,6 @@ from engines.base import (
     _fetch_soup,
     _clean_highres_image_url,
     extract_tags_and_quality,
-    format_date_ist,
 )
 
 logger = logging.getLogger(__name__)
@@ -436,41 +434,48 @@ def search_kvs_models(site_key: str, query: str, limit: int = 10) -> list[dict]:
             (f"/tags/{slug_hyphen}/", clean_q.title(), slug_hyphen),
         ]
 
-    for rel_path, display_name, cand_slug in candidate_paths:
+    def _probe_candidate(item):
+        rel_path, display_name, cand_slug = item
         full_cand_url = urljoin(base_domain, rel_path)
-        norm_name = re.sub(r"\s+", " ", display_name.lower().strip())
-        if full_cand_url in seen or cand_slug in seen or norm_name in seen_names:
-            continue
         try:
             cand_soup = _fetch_soup(full_cand_url)
             if cand_soup and cand_soup.title:
                 t_str = cand_soup.title.get_text().lower()
-                # Ensure it's not an error page or a generic fallback redirect to all models
                 if "404" in t_str or "not found" in t_str or "error" in t_str:
-                    continue
-                # Page title or slug must match query tokens, not generic index pages
+                    return None
                 if query_tokens and not any(t in t_str or t in cand_slug for t in query_tokens):
-                    continue
-                # Verify that the page has actual video/content links
+                    return None
                 has_content = any(
                     "/video/" in a.get("href", "") or "/videos/" in a.get("href", "")
                     for a in cand_soup.find_all("a", href=True)
                 )
                 if not has_content and "onlyfans" not in cand_slug:
-                    continue
-
-                seen.add(full_cand_url)
-                seen.add(cand_slug)
-                seen_names.add(norm_name)
-                models.append({
-                    "name": display_name,
-                    "url": full_cand_url,
-                    "slug": cand_slug,
-                })
-                if len(models) >= limit:
-                    return models
+                    return None
+                return (full_cand_url, display_name, cand_slug)
         except Exception:
             pass
+        return None
+
+    with ThreadPoolExecutor(max_workers=len(candidate_paths) or 1) as pool:
+        probed = list(pool.map(_probe_candidate, candidate_paths))
+
+    for res in probed:
+        if not res:
+            continue
+        full_cand_url, display_name, cand_slug = res
+        norm_name = re.sub(r"\s+", " ", display_name.lower().strip())
+        if full_cand_url in seen or cand_slug in seen or norm_name in seen_names:
+            continue
+        seen.add(full_cand_url)
+        seen.add(cand_slug)
+        seen_names.add(norm_name)
+        models.append({
+            "name": display_name,
+            "url": full_cand_url,
+            "slug": cand_slug,
+        })
+        if len(models) >= limit:
+            return models
 
     # 2. Search listing scan with strict query token matching (ignoring unrelated sidebar widgets)
     encoded_q = quote_plus(clean_q)
@@ -479,11 +484,16 @@ def search_kvs_models(site_key: str, query: str, limit: int = 10) -> list[dict]:
         f"{base_domain}/models/?query={encoded_q}",
     ]
 
-    for s_url in search_urls:
+    def _fetch_search_soup(u):
         try:
-            soup = _fetch_soup(s_url)
+            return _fetch_soup(u)
         except Exception:
-            continue
+            return None
+
+    with ThreadPoolExecutor(max_workers=len(search_urls)) as pool:
+        search_soups = list(pool.map(_fetch_search_soup, search_urls))
+
+    for soup in search_soups:
         if not soup:
             continue
         for a in soup.find_all("a", href=True):

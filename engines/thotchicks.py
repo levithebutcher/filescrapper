@@ -5,11 +5,8 @@ Supports thotchicks.com actor galleries, video pages, embed decryption, sorting,
 """
 
 import re
-import html
-import base64
 import logging
 from urllib.parse import urljoin, quote_plus
-from bs4 import BeautifulSoup
 
 from engines.base import (
     BaseEngine,
@@ -18,7 +15,6 @@ from engines.base import (
     _fetch_soup,
     _clean_highres_image_url,
     extract_tags_and_quality,
-    format_date_ist,
 )
 
 logger = logging.getLogger(__name__)

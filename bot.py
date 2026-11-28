@@ -14,7 +14,6 @@ from telegram import (
     BotCommand,
     MenuButtonCommands,
 )
-from telegram.constants import ParseMode
 from telegram.error import BadRequest, Conflict
 from telegram.ext import (
     Application,

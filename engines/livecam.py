@@ -9,7 +9,6 @@ import html
 import logging
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urljoin, urlparse, quote
-from bs4 import BeautifulSoup
 
 from engines.base import (
     BaseEngine,

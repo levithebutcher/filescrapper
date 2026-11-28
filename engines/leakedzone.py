@@ -5,11 +5,10 @@ Supports leakedzone.com model archives, video extraction, HLS stream decoding, a
 """
 
 import re
-import html
 import base64
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urljoin, quote_plus
-from bs4 import BeautifulSoup
 
 from engines.base import (
     BaseEngine,
@@ -18,7 +17,6 @@ from engines.base import (
     _fetch_soup,
     _clean_highres_image_url,
     extract_tags_and_quality,
-    format_date_ist,
 )
 
 logger = logging.getLogger(__name__)
@@ -313,38 +311,45 @@ def get_leakedzone_model_videos(
     return items
 
 
+def _candidate_lz_slugs(clean_q: str) -> list[str]:
+    """Generate normalized candidate profile slugs ordered from exact compact to dashed."""
+    raw = [
+        re.sub(r"[^a-zA-Z0-9_-]", "", clean_q.lower().replace(" ", "")),
+        re.sub(r"[^a-zA-Z0-9_-]", "-", clean_q.lower()),
+        re.sub(r"[^a-zA-Z0-9_-]", "_", clean_q.lower()),
+    ]
+    return list(dict.fromkeys(s for s in raw if s))
+
+
 def search_leakedzone(query: str, page: int = 1, limit: int = 25) -> list[dict]:
     """Search videos on LeakedZone with WAF-safe candidate resolution."""
     clean_q = query.strip()
     if not clean_q:
         return []
 
-    # 1. First probe candidate direct model profiles to avoid Cloudflare 403 WAF blocks on /search
-    candidate_slugs = [
-        re.sub(r"[^a-zA-Z0-9_-]", "", clean_q.lower().replace(" ", "")),
-        re.sub(r"[^a-zA-Z0-9_-]", "-", clean_q.lower()),
-        re.sub(r"[^a-zA-Z0-9_-]", "_", clean_q.lower()),
-    ]
-    for slug in candidate_slugs:
-        if slug:
-            try:
-                items = get_leakedzone_model_videos(slug, page=page, limit=limit)
+    # 1. Concurrently probe candidate direct model profiles to avoid Cloudflare 403 WAF blocks on /search
+    candidate_slugs = _candidate_lz_slugs(clean_q)
+
+    def _fetch_slug_videos(slug: str):
+        try:
+            return get_leakedzone_model_videos(slug, page=page, limit=limit)
+        except Exception:
+            return []
+
+    if candidate_slugs:
+        with ThreadPoolExecutor(max_workers=len(candidate_slugs)) as pool:
+            for items in pool.map(_fetch_slug_videos, candidate_slugs):
                 if items:
                     return items
-            except Exception:
-                pass
 
     # 2. Try creator search if direct slug was not found
     models = search_leakedzone_models(clean_q, limit=3)
     for m in models:
         slug = m.get("slug")
         if slug:
-            try:
-                items = get_leakedzone_model_videos(slug, page=page, limit=limit)
-                if items:
-                    return items
-            except Exception:
-                pass
+            items = _fetch_slug_videos(slug)
+            if items:
+                return items
 
     return []
 
@@ -358,35 +363,34 @@ def search_leakedzone_models(query: str, limit: int = 10) -> list[dict]:
     models = []
     seen = set()
 
-    # 1. Candidate direct slugs
-    candidate_slugs = [
-        re.sub(r"[^a-zA-Z0-9_-]", "", clean_q.lower().replace(" ", "")),
-        re.sub(r"[^a-zA-Z0-9_-]", "-", clean_q.lower()),
-        re.sub(r"[^a-zA-Z0-9_-]", "_", clean_q.lower()),
-    ]
-    for slug in candidate_slugs:
-        if slug and slug not in seen:
-            model_url = f"https://leakedzone.com/{slug}"
-            try:
-                soup = _fetch_soup(model_url)
-                if soup and soup.title and "404" not in soup.title.get_text() and "not found" not in soup.title.get_text().lower():
-                    name = clean_q.title()
-                    h1 = soup.find("h1")
-                    if h1:
-                        name = h1.get_text(strip=True)
-                    elif soup.title:
-                        t_raw = soup.title.get_text(strip=True)
-                        if "OnlyFans" in t_raw:
-                            name = t_raw.split("OnlyFans")[0].strip(" —-(")
-                    seen.add(slug)
-                    models.append({
-                        "name": name,
-                        "url": model_url,
-                        "slug": slug,
-                    })
+    # 1. Concurrently probe candidate direct slugs
+    candidate_slugs = _candidate_lz_slugs(clean_q)
+
+    def _probe_model_slug(slug: str):
+        model_url = f"https://leakedzone.com/{slug}"
+        try:
+            soup = _fetch_soup(model_url)
+            if soup and soup.title and "404" not in soup.title.get_text() and "not found" not in soup.title.get_text().lower():
+                name = clean_q.title()
+                h1 = soup.find("h1")
+                if h1:
+                    name = h1.get_text(strip=True)
+                else:
+                    t_raw = soup.title.get_text(strip=True)
+                    if "OnlyFans" in t_raw:
+                        name = t_raw.split("OnlyFans")[0].strip(" —-(")
+                return {"name": name, "url": model_url, "slug": slug}
+        except Exception as e:
+            logger.debug(f"Candidate slug check failed for {model_url}: {e}")
+        return None
+
+    if candidate_slugs:
+        with ThreadPoolExecutor(max_workers=len(candidate_slugs)) as pool:
+            for m_res in pool.map(_probe_model_slug, candidate_slugs):
+                if m_res and m_res["slug"] not in seen:
+                    seen.add(m_res["slug"])
+                    models.append(m_res)
                     break
-            except Exception as e:
-                logger.debug(f"Candidate slug check failed for {model_url}: {e}")
 
     # 2. Creators directory scan (WAF-safe, avoids /search 403 block)
     query_tokens = [w.lower() for w in re.findall(r"\w+", clean_q) if len(w) > 1]

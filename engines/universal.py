@@ -6,10 +6,8 @@ Extracts OpenGraph metadata, HTML5 video sources, streaming embed iframes, and f
 """
 
 import re
-import html
 import logging
 from urllib.parse import urljoin, urlparse
-from bs4 import BeautifulSoup
 
 from config import MAX_TITLE_LENGTH
 from engines.base import (
