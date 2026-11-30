@@ -558,6 +558,53 @@ class TestBugFixes(unittest.IsolatedAsyncioTestCase):
         self.assertIn(mirror_mp4, card)
         self.assertNotIn(other_host, card)
 
+    def test_livecam_search_post_fallback_on_403_and_redirect(self):
+        """Verify search_livecam_models falls back to POST search on 403 and extracts model on direct redirect."""
+        from bs4 import BeautifulSoup
+        from engines.livecam import search_livecam_models
+        import engines.livecam as lc
+
+        orig_fetch = lc._fetch_soup
+        post_html = """
+        <html><body>
+            <h1>rahulkajuuu0909</h1>
+            <figure class="tm-video-item" video-id="12345">
+                <a href="https://livecamrips.to/model/481890/rahulkajuuu0909">
+                    <img src="https://images.livecamrips.to/100/100.png" />
+                </a>
+            </figure>
+        </body></html>
+        """
+
+        def mock_fetch(url):
+            if "/search/" in url:
+                raise RuntimeError("HTTP Error 403: Forbidden")
+            return orig_fetch(url)
+
+        with patch("engines.livecam._fetch_soup", side_effect=mock_fetch), \
+             patch("engines.livecam._search_livecam_via_post", return_value=(BeautifulSoup(post_html, "html.parser"), "https://livecamrips.to/model/481890/rahulkajuuu0909")):
+            models = search_livecam_models("rahulkajuuu0909", limit=5)
+            self.assertEqual(len(models), 1)
+            self.assertEqual(models[0]["name"], "rahulkajuuu0909")
+            self.assertEqual(models[0]["url"], "https://livecamrips.to/model/481890/rahulkajuuu0909")
+
+    def test_try_cf_fetch_cleans_connection_header(self):
+        """Verify _try_cf_fetch strips connection header from curl_cffi calls to preserve HTTP/2 compliance."""
+        from engines.base import _try_cf_fetch
+        mock_cffi_session = MagicMock()
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_cffi_session.get.return_value = mock_resp
+
+        with patch("engines.base.get_cffi_session", return_value=mock_cffi_session):
+            headers = {"Connection": "keep-alive", "Referer": "https://livecamrips.to/", "Accept": "text/html"}
+            resp = _try_cf_fetch("https://livecamrips.to/test", headers, 10, ("chrome120",))
+            self.assertIsNotNone(resp)
+            passed_headers = mock_cffi_session.get.call_args[1]["headers"]
+            self.assertNotIn("Connection", passed_headers)
+            self.assertNotIn("connection", passed_headers)
+            self.assertIn("Referer", passed_headers)
+
 
 if __name__ == "__main__":
     unittest.main()

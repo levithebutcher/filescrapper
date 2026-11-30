@@ -397,11 +397,31 @@ def _try_cf_fetch(url: str, fetch_headers: dict, timeout: int, browsers: tuple[s
     """Try Cloudflare-aware transports; return response immediately on success or non-retryable 404."""
     session = get_cffi_session()
     if session:
+        # Strip connection-level and conflicting headers so curl_cffi maintains authentic HTTP/2 browser fingerprints
+        cf_headers = {
+            k: v for k, v in fetch_headers.items()
+            if k.lower() not in ("connection", "user-agent", "accept-encoding", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform")
+        }
         for browser in browsers:
             try:
-                resp = session.get(url, headers=fetch_headers, impersonate=browser, timeout=timeout)
+                resp = session.get(url, headers=cf_headers, impersonate=browser, timeout=timeout)
                 if resp.status_code < 400 or resp.status_code in (400, 404, 410):
                     return resp
+                if resp.status_code == 403 and any(d in url.lower() for d in _CF_DOMAINS):
+                    domain_match = re.search(r"https?://[^/]+", url)
+                    if domain_match:
+                        origin = domain_match.group(0) + "/"
+                        try:
+                            logger.debug(f"Priming Cloudflare session at origin {origin}")
+                            warm_resp = session.get(origin, headers=cf_headers, impersonate=browser, timeout=timeout)
+                            if warm_resp.status_code < 400:
+                                retry_headers = dict(cf_headers)
+                                retry_headers["Referer"] = origin
+                                retry_resp = session.get(url, headers=retry_headers, impersonate=browser, timeout=timeout)
+                                if retry_resp.status_code < 400 or retry_resp.status_code in (400, 404, 410):
+                                    return retry_resp
+                        except Exception as warm_err:
+                            logger.debug(f"Session warming error for {origin}: {warm_err}")
                 logger.debug(f"curl_cffi ({browser}) returned status {resp.status_code} for {url}")
             except Exception as e:
                 logger.debug(f"curl_cffi ({browser}) note for {url}: {e}")

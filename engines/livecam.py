@@ -10,10 +10,15 @@ import logging
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urljoin, urlparse, quote
 
+from bs4 import BeautifulSoup
+
 from engines.base import (
     BaseEngine,
     UniversalSort,
+    REQUEST_TIMEOUT,
     _fetch_soup,
+    _session,
+    get_cffi_session,
     _extract_streaming_links_from_html,
     get_host_display_name,
 )
@@ -400,8 +405,57 @@ def format_livecam_card(details: dict, link_mode: str = "streaming") -> str:
     return "\n".join(lines)
 
 
+def _search_livecam_via_post(query: str) -> tuple[BeautifulSoup | None, str | None]:
+    """Fallback search by submitting native LiveCamRips search form with CSRF token."""
+    try:
+        session = get_cffi_session()
+        home_soup = None
+        try:
+            home_soup = _fetch_soup("https://livecamrips.to/")
+        except Exception as e:
+            logger.debug(f"Could not fetch LiveCam home for CSRF token: {e}")
+
+        token = None
+        if home_soup:
+            token_input = home_soup.find("input", attrs={"name": "_token"})
+            if token_input:
+                token = token_input.get("value")
+
+        headers = {
+            "Referer": "https://livecamrips.to/",
+            "Origin": "https://livecamrips.to",
+        }
+        data = {"search": query}
+        if token:
+            data["_token"] = token
+
+        if session:
+            resp = session.post(
+                "https://livecamrips.to/search",
+                data=data,
+                headers=headers,
+                allow_redirects=True,
+                timeout=REQUEST_TIMEOUT,
+            )
+            if resp.status_code < 400:
+                return BeautifulSoup(resp.text, "html.parser"), str(resp.url)
+        else:
+            resp = _session.post(
+                "https://livecamrips.to/search",
+                data=data,
+                headers=headers,
+                allow_redirects=True,
+                timeout=REQUEST_TIMEOUT,
+            )
+            if resp.status_code < 400:
+                return BeautifulSoup(resp.text, "html.parser"), str(resp.url)
+    except Exception as e:
+        logger.debug(f"LiveCam POST search fallback failed for '{query}': {e}")
+    return None, None
+
+
 def search_livecam_models(query: str, limit: int = 10) -> list[dict]:
-    """Search LiveCamRips for models matching the given query."""
+    """Search LiveCamRips for models matching the given query with GET and POST fallback."""
     clean_q = query.strip()
     if not clean_q:
         return []
@@ -415,11 +469,38 @@ def search_livecam_models(query: str, limit: int = 10) -> list[dict]:
     seen_urls = set()
 
     for q in queries_to_try:
+        soup = None
+        final_url = None
+
+        # 1. Try direct GET /search/{q}
         search_url = f"https://livecamrips.to/search/{quote(q)}"
-        soup = _fetch_soup(search_url)
+        try:
+            soup = _fetch_soup(search_url)
+        except Exception as e:
+            logger.warning(f"GET search failed for LiveCam '{q}': {e}. Attempting POST fallback...")
+
+        # 2. If GET failed or returned empty, try native POST search fallback
+        if not soup:
+            soup, final_url = _search_livecam_via_post(q)
+
         if not soup:
             continue
 
+        # 3. Check if redirected directly to a model page
+        if final_url and "/model/" in final_url:
+            clean_model_url = final_url.split("?")[0].split("#")[0].rstrip("/")
+            if clean_model_url not in seen_urls:
+                h1 = soup.find("h1")
+                name = h1.get_text(strip=True) if h1 else clean_model_url.split("/")[-1]
+                name = clean_livecam_title(name)
+                seen_urls.add(clean_model_url)
+                results.append({
+                    "name": name,
+                    "url": clean_model_url,
+                    "thumb": None,
+                })
+
+        # 4. Extract model candidate links from page
         links = soup.find_all("a", href=lambda h: h and "/model/" in h)
         for a in links:
             href = a.get("href", "").strip()
