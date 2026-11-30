@@ -49,6 +49,7 @@ SUPPORTED_SITE_DOMAINS = (
     "desijugar.me",
     "mmsmaza.im",
     "livecamrips.to",
+    "livecamrips.com",
     "leakedzone.com",
     "x-video.tube",
     "hornysapiens.com",
@@ -407,6 +408,15 @@ def _try_cf_fetch(url: str, fetch_headers: dict, timeout: int, browsers: tuple[s
                 resp = session.get(url, headers=cf_headers, impersonate=browser, timeout=timeout)
                 if resp.status_code < 400 or resp.status_code in (400, 404, 410):
                     return resp
+                if resp.status_code in (403, 429) and "livecamrips.to" in url:
+                    alt_url = url.replace("livecamrips.to", "livecamrips.com")
+                    try:
+                        logger.debug(f"Failing over from livecamrips.to to mirror {alt_url}")
+                        alt_resp = session.get(alt_url, headers=cf_headers, impersonate=browser, timeout=timeout)
+                        if alt_resp.status_code < 400 or alt_resp.status_code in (400, 404, 410):
+                            return alt_resp
+                    except Exception as alt_err:
+                        logger.debug(f"Mirror failover error for {alt_url}: {alt_err}")
                 if resp.status_code == 429:
                     logger.debug(f"Rate limited (429) for {url}")
                     return resp

@@ -27,11 +27,11 @@ logger = logging.getLogger(__name__)
 
 
 def is_livecam_url(url: str) -> bool:
-    """Check if URL belongs to livecamrips.to."""
+    """Check if URL belongs to livecamrips.to or livecamrips.com."""
     if not url or not isinstance(url, str):
         return False
     u = url.lower().strip()
-    return "livecamrips.to" in u
+    return "livecamrips.to" in u or "livecamrips.com" in u
 
 
 def is_livecam_video_url(url: str) -> bool:
@@ -114,7 +114,12 @@ def get_livecam_model_stats(model_url: str) -> dict:
         clean_base = "/".join(clean_base.split("/")[:-1])
         parts = [p for p in clean_base.split("/") if p]
 
-    soup = _fetch_soup(f"{clean_base}?sort=newest")
+    soup = None
+    try:
+        soup = _fetch_soup(f"{clean_base}?sort=newest")
+    except Exception as e:
+        logger.warning(f"Could not fetch LiveCam model stats for {clean_base}: {e}")
+
     if not soup:
         name = parts[-1] if parts else "Model"
         return {"name": clean_livecam_title(name), "total_pages": 1, "total_videos_str": "Available", "url": clean_base}
@@ -278,7 +283,12 @@ def get_livecam_model_videos(
 
 def get_livecam_video_details(video_url: str) -> dict:
     """Fetch video details from LiveCamRips video page, including iframe streaming embeds."""
-    soup = _fetch_soup(video_url)
+    soup = None
+    try:
+        soup = _fetch_soup(video_url)
+    except Exception as e:
+        logger.warning(f"Could not fetch LiveCam video details for {video_url}: {e}")
+        soup = BeautifulSoup("<html><body></body></html>", "html.parser")
 
     h1 = soup.find("h1")
     raw_h1_text = h1.get_text(" ", strip=True) if h1 else ""
@@ -551,7 +561,7 @@ def search_livecam_models(query: str, limit: int = 10) -> list[dict]:
 class LiveCamEngine(BaseEngine):
     """LiveCam Engine (LiveCamRips)."""
     name: str = "LiveCam"
-    domains: list[str] = ["livecamrips.to"]
+    domains: list[str] = ["livecamrips.to", "livecamrips.com"]
     supported_sorts: dict[UniversalSort, str] = {
         UniversalSort.NEWEST: "newest",
         UniversalSort.MOST_VIEWED: "most_viewed",
