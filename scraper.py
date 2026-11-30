@@ -135,6 +135,30 @@ from engines.livecam import (
     search_livecam_models,
 )
 
+from engines.ripcams import (
+    RipCamsEngine,
+    is_ripcams_url,
+    is_ripcams_video_url,
+    is_ripcams_model_url,
+    clean_ripcams_title,
+    get_ripcams_video_details,
+    get_ripcams_model_stats,
+    get_ripcams_model_videos,
+    search_ripcams_models,
+)
+
+from engines.camshowrecordings import (
+    CamShowRecordingsEngine,
+    is_camshowrecordings_url,
+    is_camshowrecordings_video_url,
+    is_camshowrecordings_model_url,
+    clean_camshow_title,
+    get_camshowrecordings_video_details,
+    get_camshowrecordings_model_stats,
+    get_camshowrecordings_model_videos,
+    search_camshowrecordings,
+)
+
 from engines.leakedzone import (
     LeakedZoneEngine,
     is_leakedzone_url,

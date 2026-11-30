@@ -791,6 +791,190 @@ class TestEngines(unittest.TestCase):
             self.assertIn(f"<code>https://{site_key}.com/video/123/</code>", card)
             self.assertNotIn("Source Webpage", card)
 
+    def test_ripcams_engine_and_livecam_routing(self):
+        """Verify RipCams engine extraction, JSON-LD parsing, and livecam delegation."""
+        from engines.ripcams import (
+            RipCamsEngine,
+            is_ripcams_url,
+            is_ripcams_video_url,
+            is_ripcams_model_url,
+            clean_ripcams_title,
+            parse_iso_duration,
+            parse_ripcams_date,
+            get_ripcams_video_details,
+            get_ripcams_model_stats,
+            get_ripcams_model_videos,
+        )
+        from engines.livecam import (
+            is_livecam_url,
+            is_livecam_video_url,
+            is_livecam_model_url,
+            get_livecam_video_details,
+            get_livecam_model_stats,
+            get_livecam_model_videos,
+        )
+
+        vid_url = "https://ripcams.com/watch/205414/virgin-pika-stripchat-20261121-1749"
+        mod_url = "https://ripcams.com/model/virgin-pika"
+
+        # URL recognizers
+        self.assertTrue(is_ripcams_url(vid_url))
+        self.assertTrue(is_ripcams_video_url(vid_url))
+        self.assertTrue(is_ripcams_model_url(mod_url))
+        self.assertTrue(is_livecam_url(vid_url))
+        self.assertTrue(is_livecam_video_url(vid_url))
+        self.assertTrue(is_livecam_model_url(mod_url))
+
+        # Engine registry
+        e = get_engine_for_url(vid_url)
+        self.assertIsInstance(e, RipCamsEngine)
+        self.assertEqual(e.name, "RipCams")
+
+        # Helpers
+        self.assertEqual(clean_ripcams_title("13 min cam show — Virgin_pika on Stripchat"), "13 min — Virgin_pika")
+        self.assertEqual(parse_iso_duration("PT12M44S"), "12:44")
+        self.assertEqual(parse_iso_duration("PT1H5M30S"), "1:05:30")
+
+        # Mock watch page with JSON-LD
+        mock_watch = """
+        <html>
+        <head>
+            <script type="application/ld+json">
+            [
+              {
+                "@context": "https://schema.org",
+                "@type": "VideoObject",
+                "name": "13 min performance — Virgin_pika on Stripchat",
+                "thumbnailUrl": "https://ripcams.com/uploads/thumbs/thumb1.jpg",
+                "uploadDate": "2026-11-21T17:49:00.000Z",
+                "duration": "PT12M44S",
+                "embedUrl": "https://uqload.vc/embed-12345.html"
+              }
+            ]
+            </script>
+        </head>
+        <body>
+            <a href="/model/virgin-pika">Virgin_pika</a>
+        </body>
+        </html>
+        """
+        with patch("engines.ripcams._fetch_soup", return_value=BeautifulSoup(mock_watch, "html.parser")):
+            details = get_livecam_video_details(vid_url)
+            self.assertEqual(details["model_name"], "Virgin_pika")
+            self.assertEqual(details["duration"], "12:44")
+            self.assertIn("https://uqload.vc/embed-12345.html", details["streaming_links"])
+            self.assertEqual(details["platform_name"], "RipCams")
+
+        # Mock model page stats & videos
+        mock_model = """
+        <html>
+        <body>
+            <h1>Virgin_pika Webcam Recordings</h1>
+            <div>Recorded shows 16</div>
+            <article>
+                <a href="/watch/207966/virgin-pika-stripchat-20261123-0301">
+                    <img src="/uploads/thumbs/t1.jpg" alt="Live cam show" />
+                    <span class="absolute bottom-1 right-1">7:52</span>
+                    <h3>Virgin_pika Stripchat live cam show</h3>
+                </a>
+                <a href="/model/virgin-pika">Virgin_pika</a>
+            </article>
+        </body>
+        </html>
+        """
+        with patch("engines.ripcams._fetch_soup", return_value=BeautifulSoup(mock_model, "html.parser")):
+            stats = get_livecam_model_stats(mod_url)
+            self.assertEqual(stats["name"], "Virgin_pika")
+            self.assertIn("16 videos", stats["total_videos_str"])
+
+            videos = get_livecam_model_videos(mod_url, limit=5)
+            self.assertEqual(len(videos), 1)
+            self.assertEqual(videos[0]["duration"], "7:52")
+            self.assertEqual(videos[0]["video_url"], "https://ripcams.com/watch/207966/virgin-pika-stripchat-20261123-0301")
+
+    def test_camshowrecordings_engine_and_livecam_routing(self):
+        """Verify CamShowRecordings engine extraction, URL date parsing, and livecam delegation."""
+        from engines.camshowrecordings import (
+            CamShowRecordingsEngine,
+            is_camshowrecordings_url,
+            is_camshowrecordings_video_url,
+            is_camshowrecordings_model_url,
+            clean_camshow_title,
+            extract_model_from_camshow_url,
+            get_camshowrecordings_video_details,
+            get_camshowrecordings_model_stats,
+            get_camshowrecordings_model_videos,
+        )
+        from engines.livecam import (
+            is_livecam_url,
+            is_livecam_video_url,
+            is_livecam_model_url,
+            get_livecam_video_details,
+            get_livecam_model_stats,
+            get_livecam_model_videos,
+        )
+
+        vid_url = "https://www.camshowrecordings.com/2026/11/26/stripchat-virgin_pika-18-57-20"
+        mod_url = "https://www.camshowrecordings.com/model/virgin_pika"
+
+        # URL recognizers
+        self.assertTrue(is_camshowrecordings_url(vid_url))
+        self.assertTrue(is_camshowrecordings_video_url(vid_url))
+        self.assertTrue(is_camshowrecordings_model_url(mod_url))
+        self.assertTrue(is_livecam_url(vid_url))
+        self.assertTrue(is_livecam_video_url(vid_url))
+        self.assertTrue(is_livecam_model_url(mod_url))
+
+        # Engine registry
+        e = get_engine_for_url(vid_url)
+        self.assertIsInstance(e, CamShowRecordingsEngine)
+        self.assertEqual(e.name, "CamShowRecordings")
+
+        # Helpers
+        self.assertEqual(clean_camshow_title("stripchat-virgin_pika-18-57-20"), "virgin_pika")
+        self.assertEqual(extract_model_from_camshow_url(vid_url), "Virgin Pika")
+        self.assertEqual(extract_model_from_camshow_url(mod_url), "Virgin Pika")
+
+        # Mock video page
+        mock_vid = """
+        <html>
+        <head>
+            <meta property="og:image" content="https://www.camshowrecordings.com/thumb.jpg" />
+        </head>
+        <body>
+            <h1>Stripchat Virgin Pika Recording</h1>
+            <iframe src="https://streamtape.com/e/abc999"></iframe>
+        </body>
+        </html>
+        """
+        with patch("engines.camshowrecordings._fetch_soup", return_value=BeautifulSoup(mock_vid, "html.parser")):
+            details = get_livecam_video_details(vid_url)
+            self.assertEqual(details["platform_name"], "CamShowRecordings")
+            self.assertIn("https://streamtape.com/e/abc999", details["streaming_links"])
+            self.assertEqual(details["thumbnail"], "https://www.camshowrecordings.com/thumb.jpg")
+
+        # Mock model page
+        mock_mod = """
+        <html>
+        <body>
+            <h1>Virgin Pika</h1>
+            <article>
+                <a href="https://www.camshowrecordings.com/2026/11/26/stripchat-virgin_pika-18-57-20">
+                    <img src="https://www.camshowrecordings.com/thumb.jpg" />
+                    <h2>Stripchat Virgin Pika</h2>
+                </a>
+            </article>
+        </body>
+        </html>
+        """
+        with patch("engines.camshowrecordings._fetch_soup", return_value=BeautifulSoup(mock_mod, "html.parser")):
+            stats = get_livecam_model_stats(mod_url)
+            self.assertEqual(stats["name"], "Virgin Pika")
+
+            vids = get_livecam_model_videos(mod_url, limit=5)
+            self.assertEqual(len(vids), 1)
+            self.assertEqual(vids[0]["video_url"], vid_url)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -56,6 +56,8 @@ SUPPORTED_SITE_DOMAINS = (
     "viralxxxporn.com",
     "thotchicks.com",
     "mmsdesi.me",
+    "ripcams.com",
+    "camshowrecordings.com",
 )
 
 HEADERS = {
@@ -361,7 +363,7 @@ _cffi_session = None
 
 
 _cffi_lock = threading.Lock()
-_CF_DOMAINS = ("livecamrips.to", "livecamrips.com", "livecamrips.me", "livecamrips.cc", "leakedzone.com", "omaal63.net", "desijugar.me", "gulabihub.com")
+_CF_DOMAINS = ("livecamrips.to", "livecamrips.com", "livecamrips.me", "livecamrips.cc", "leakedzone.com", "omaal63.net", "desijugar.me", "gulabihub.com", "camshowrecordings.com")
 _ANTIBOT_STATUSES = (403, 429, 503)
 
 
