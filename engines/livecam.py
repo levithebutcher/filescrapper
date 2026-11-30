@@ -407,55 +407,55 @@ def format_livecam_card(details: dict, link_mode: str = "streaming") -> str:
 
 def _search_livecam_via_post(query: str) -> tuple[BeautifulSoup | None, str | None]:
     """Fallback search by submitting native LiveCamRips search form with CSRF token."""
-    try:
-        session = get_cffi_session()
-        home_soup = None
+    session = get_cffi_session()
+    headers = {
+        "Referer": "https://livecamrips.to/",
+        "Origin": "https://livecamrips.to",
+    }
+    for domain in ("livecamrips.to", "livecamrips.com"):
         try:
-            home_soup = _fetch_soup("https://livecamrips.to/")
+            token = None
+            if session:
+                try:
+                    home_resp = session.get(f"https://{domain}/", timeout=REQUEST_TIMEOUT)
+                    if home_resp.status_code < 400:
+                        home_soup = BeautifulSoup(home_resp.text, "html.parser")
+                        token_input = home_soup.find("input", attrs={"name": "_token"})
+                        if token_input:
+                            token = token_input.get("value")
+                except Exception as e:
+                    logger.debug(f"Direct session home fetch note for {domain}: {e}")
+
+                data = {"search": query}
+                if token:
+                    data["_token"] = token
+
+                resp = session.post(
+                    f"https://{domain}/search",
+                    data=data,
+                    headers=headers,
+                    allow_redirects=True,
+                    timeout=REQUEST_TIMEOUT,
+                )
+                if resp.status_code < 400:
+                    return BeautifulSoup(resp.text, "html.parser"), str(resp.url)
+            else:
+                resp = _session.post(
+                    f"https://{domain}/search",
+                    data={"search": query},
+                    headers=headers,
+                    allow_redirects=True,
+                    timeout=REQUEST_TIMEOUT,
+                )
+                if resp.status_code < 400:
+                    return BeautifulSoup(resp.text, "html.parser"), str(resp.url)
         except Exception as e:
-            logger.debug(f"Could not fetch LiveCam home for CSRF token: {e}")
-
-        token = None
-        if home_soup:
-            token_input = home_soup.find("input", attrs={"name": "_token"})
-            if token_input:
-                token = token_input.get("value")
-
-        headers = {
-            "Referer": "https://livecamrips.to/",
-            "Origin": "https://livecamrips.to",
-        }
-        data = {"search": query}
-        if token:
-            data["_token"] = token
-
-        if session:
-            resp = session.post(
-                "https://livecamrips.to/search",
-                data=data,
-                headers=headers,
-                allow_redirects=True,
-                timeout=REQUEST_TIMEOUT,
-            )
-            if resp.status_code < 400:
-                return BeautifulSoup(resp.text, "html.parser"), str(resp.url)
-        else:
-            resp = _session.post(
-                "https://livecamrips.to/search",
-                data=data,
-                headers=headers,
-                allow_redirects=True,
-                timeout=REQUEST_TIMEOUT,
-            )
-            if resp.status_code < 400:
-                return BeautifulSoup(resp.text, "html.parser"), str(resp.url)
-    except Exception as e:
-        logger.debug(f"LiveCam POST search fallback failed for '{query}': {e}")
+            logger.debug(f"LiveCam POST search fallback failed for {domain} and '{query}': {e}")
     return None, None
 
 
 def search_livecam_models(query: str, limit: int = 10) -> list[dict]:
-    """Search LiveCamRips for models matching the given query with GET and POST fallback."""
+    """Search LiveCamRips for models matching the given query across livecamrips endpoints."""
     clean_q = query.strip()
     if not clean_q:
         return []
@@ -465,6 +465,7 @@ def search_livecam_models(query: str, limit: int = 10) -> list[dict]:
         queries_to_try.append(clean_q.replace(" ", ""))
     queries_to_try.append(clean_q)
 
+    search_domains = ("livecamrips.to", "livecamrips.com")
     results = []
     seen_urls = set()
 
@@ -472,12 +473,15 @@ def search_livecam_models(query: str, limit: int = 10) -> list[dict]:
         soup = None
         final_url = None
 
-        # 1. Try direct GET /search/{q}
-        search_url = f"https://livecamrips.to/search/{quote(q)}"
-        try:
-            soup = _fetch_soup(search_url)
-        except Exception as e:
-            logger.warning(f"GET search failed for LiveCam '{q}': {e}. Attempting POST fallback...")
+        # 1. Try GET /search/{q} across endpoints
+        for domain in search_domains:
+            search_url = f"https://{domain}/search/{quote(q)}"
+            try:
+                soup = _fetch_soup(search_url)
+                if soup:
+                    break
+            except Exception as e:
+                logger.debug(f"GET search note for {search_url}: {e}")
 
         # 2. If GET failed or returned empty, try native POST search fallback
         if not soup:

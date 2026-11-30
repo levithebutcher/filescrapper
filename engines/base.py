@@ -360,7 +360,7 @@ _cffi_session = None
 
 
 _cffi_lock = threading.Lock()
-_CF_DOMAINS = ("livecamrips.to", "leakedzone.com", "omaal63.net", "desijugar.me", "gulabihub.com")
+_CF_DOMAINS = ("livecamrips.to", "livecamrips.com", "livecamrips.me", "livecamrips.cc", "leakedzone.com", "omaal63.net", "desijugar.me", "gulabihub.com")
 _ANTIBOT_STATUSES = (403, 429, 503)
 
 
@@ -407,21 +407,25 @@ def _try_cf_fetch(url: str, fetch_headers: dict, timeout: int, browsers: tuple[s
                 resp = session.get(url, headers=cf_headers, impersonate=browser, timeout=timeout)
                 if resp.status_code < 400 or resp.status_code in (400, 404, 410):
                     return resp
+                if resp.status_code == 429:
+                    logger.debug(f"Rate limited (429) for {url}")
+                    return resp
                 if resp.status_code == 403 and any(d in url.lower() for d in _CF_DOMAINS):
                     domain_match = re.search(r"https?://[^/]+", url)
                     if domain_match:
                         origin = domain_match.group(0) + "/"
-                        try:
-                            logger.debug(f"Priming Cloudflare session at origin {origin}")
-                            warm_resp = session.get(origin, headers=cf_headers, impersonate=browser, timeout=timeout)
-                            if warm_resp.status_code < 400:
-                                retry_headers = dict(cf_headers)
-                                retry_headers["Referer"] = origin
-                                retry_resp = session.get(url, headers=retry_headers, impersonate=browser, timeout=timeout)
-                                if retry_resp.status_code < 400 or retry_resp.status_code in (400, 404, 410):
-                                    return retry_resp
-                        except Exception as warm_err:
-                            logger.debug(f"Session warming error for {origin}: {warm_err}")
+                        if url.rstrip("/") != origin.rstrip("/"):
+                            try:
+                                logger.debug(f"Priming Cloudflare session at origin {origin}")
+                                warm_resp = session.get(origin, headers=cf_headers, impersonate=browser, timeout=timeout)
+                                if warm_resp.status_code < 400:
+                                    retry_headers = dict(cf_headers)
+                                    retry_headers["Referer"] = origin
+                                    retry_resp = session.get(url, headers=retry_headers, impersonate=browser, timeout=timeout)
+                                    if retry_resp.status_code < 400 or retry_resp.status_code in (400, 404, 410, 429):
+                                        return retry_resp
+                            except Exception as warm_err:
+                                logger.debug(f"Session warming error for {origin}: {warm_err}")
                 logger.debug(f"curl_cffi ({browser}) returned status {resp.status_code} for {url}")
             except Exception as e:
                 logger.debug(f"curl_cffi ({browser}) note for {url}: {e}")
@@ -457,15 +461,17 @@ def _fetch_url(url: str, timeout: int = REQUEST_TIMEOUT):
         fetch_headers["Referer"] = domain_match.group(0) + "/"
 
     if is_cf_target:
-        cf_resp = _try_cf_fetch(url, fetch_headers, timeout, ("chrome120", "chrome124"))
+        cf_resp = _try_cf_fetch(url, fetch_headers, timeout, ("chrome120",))
         if cf_resp is not None:
             if cf_resp.status_code < 400:
                 return cf_resp
             cf_resp.raise_for_status()
+        if HAS_CURL_CFFI:
+            raise RuntimeError(f"Cloudflare transport could not retrieve {url}")
 
     resp = _session.get(url, headers=fetch_headers, timeout=timeout)
     if resp.status_code in _ANTIBOT_STATUSES:
-        cf_resp = _try_cf_fetch(url, fetch_headers, timeout, ("chrome120", "chrome124"))
+        cf_resp = _try_cf_fetch(url, fetch_headers, timeout, ("chrome120",))
         if cf_resp is not None and cf_resp.status_code < 400:
             return cf_resp
 
