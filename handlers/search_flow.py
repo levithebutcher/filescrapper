@@ -35,6 +35,8 @@ from engines.leakedzone import search_leakedzone, search_leakedzone_models
 from engines.kvs import search_kvs, search_kvs_models
 from engines.thotchicks import search_thotchicks, search_thotchicks_actors
 from engines.mmsdesi import search_mmsdesi
+from engines.ripcams import search_ripcams_models, search_ripcams_videos
+from engines.camshowrecordings import search_camshowrecordings_models, search_camshowrecordings_videos
 
 logger = logging.getLogger(__name__)
 
@@ -212,6 +214,10 @@ async def execute_platform_search(
 
     plat_names = {
         "lc": "LiveCam Models",
+        "rip": "RipCams",
+        "ripcams": "RipCams",
+        "csr": "CamShowRecordings",
+        "camshowrecordings": "CamShowRecordings",
         "fm": "DropMMS",
         "mmst": "MMSTown",
         "vibex": "MMSVibex Videos",
@@ -244,6 +250,40 @@ async def execute_platform_search(
             empty_html=f"❌ No LiveCam models found for <b>{html.escape(clean_query)}</b>.\n\n<i>Tip: Check spelling or try a shorter name.</i>",
             empty_back_cb="cb_search", is_livecam=True,
         )
+        return
+
+    cam_cfg = {
+        "rip": ("rip", "RipCams", "last_rip_query", search_ripcams_models, "search_ripcams_models", search_ripcams_videos, "search_ripcams_videos"),
+        "ripcams": ("rip", "RipCams", "last_rip_query", search_ripcams_models, "search_ripcams_models", search_ripcams_videos, "search_ripcams_videos"),
+        "csr": ("csr", "CamShowRecordings", "last_csr_query", search_camshowrecordings_models, "search_camshowrecordings_models", search_camshowrecordings_videos, "search_camshowrecordings_videos"),
+        "camshowrecordings": ("csr", "CamShowRecordings", "last_csr_query", search_camshowrecordings_models, "search_camshowrecordings_models", search_camshowrecordings_videos, "search_camshowrecordings_videos"),
+    }
+    if plat in cam_cfg:
+        norm_cam, cam_label, last_key, m_fn, m_name, v_fn, v_name = cam_cfg[plat]
+        if get_search_mode(context=context) == "model":
+            try:
+                results = await asyncio.to_thread(_get_target_func(m_name, m_fn), clean_query, 8)
+            except Exception as e:
+                await status_msg.edit_text(f"❌ Search error: {html.escape(str(e))}")
+                return
+            await _render_model_profile_results(
+                status_msg, chat_id, context,
+                clean_query=clean_query, results=results, platform_label=cam_label,
+                last_query_key=last_key, header_title=f"Select {cam_label} Model:",
+                empty_html=f"<blockquote>❌ No models found on <b>{cam_label}</b> matching <code>{html.escape(clean_query)}</code>.</blockquote>",
+                empty_back_cb=f"sp_choose:{norm_cam}", is_livecam=True,
+            )
+        else:
+            try:
+                results = await asyncio.to_thread(_get_target_func(v_name, v_fn), clean_query, page, 10)
+            except Exception as e:
+                await status_msg.edit_text(f"❌ Search error: {html.escape(str(e))}")
+                return
+            await _render_clean_search_page(
+                status_msg, context,
+                plat=norm_cam, clean_query=clean_query, scope_name=cam_label,
+                results=results, page=page, page_pfx=f"sp_fp:{norm_cam}:all", back_cb=f"sp_choose:{norm_cam}",
+            )
         return
 
     if plat == "vibex":

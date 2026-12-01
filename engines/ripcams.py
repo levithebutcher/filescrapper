@@ -9,7 +9,7 @@ import html
 import json
 import logging
 from datetime import datetime, timezone, timedelta
-from urllib.parse import urljoin, quote
+from urllib.parse import urljoin, quote, quote_plus
 
 from bs4 import BeautifulSoup
 
@@ -288,6 +288,50 @@ def get_ripcams_model_stats(model_url: str) -> dict:
     }
 
 
+def _parse_ripcams_article(art, fallback_model_name: str | None = None) -> dict | None:
+    """Extract normalized video metadata from a RipCams <article> card."""
+    a_tag = art.find("a", href=lambda h: h and h.startswith("/watch/"))
+    if not a_tag:
+        return None
+
+    watch_url = urljoin("https://ripcams.com", a_tag["href"].strip())
+
+    img = art.find("img")
+    thumb = img.get("src") if img else None
+    if thumb and not thumb.startswith("http"):
+        thumb = urljoin("https://ripcams.com", thumb)
+
+    dur_span = art.find("span", class_=re.compile(r"absolute bottom-", re.I))
+    duration = dur_span.get_text(strip=True) if dur_span else None
+
+    h3 = art.find("h3")
+    raw_title = h3.get_text(strip=True) if h3 else (img.get("alt") if img else "Live Cam Video")
+    title = clean_ripcams_title(raw_title)
+
+    m_a = art.find("a", href=lambda h: h and h.startswith("/model/"))
+    model_name = clean_ripcams_title(m_a.get_text(strip=True)) if m_a else fallback_model_name
+    if not model_name:
+        model_name = "Model"
+
+    date_display, _ = parse_ripcams_date(None, watch_url)
+
+    return {
+        "video_url": watch_url,
+        "post_url": watch_url,
+        "url": watch_url,
+        "title": title or model_name,
+        "clean_title": title or model_name,
+        "thumb": thumb,
+        "thumbnail": thumb,
+        "duration": duration,
+        "date": date_display,
+        "model_name": model_name,
+        "platform": "Stripchat",
+        "platform_name": "RipCams",
+        "site": "ripcams",
+    }
+
+
 def get_ripcams_model_videos(
     model_url: str,
     only_today: bool = False,
@@ -302,6 +346,7 @@ def get_ripcams_model_videos(
     if m_trailing:
         clean_base = m_trailing.group(1)
 
+    fallback_model = clean_base.split("/")[-1].replace("-", " ").title()
     req_limit = limit or (50 if not only_today else 200)
     page_to_start = max(1, start_page or 1)
     pages_to_scan = 10 if only_today else max(5, (req_limit + 19) // 20)
@@ -328,44 +373,16 @@ def get_ripcams_model_videos(
         new_on_page = 0
 
         for art in articles:
-            a_tag = art.find("a", href=lambda h: h and h.startswith("/watch/"))
-            if not a_tag:
+            item = _parse_ripcams_article(art, fallback_model_name=fallback_model)
+            if not item or item["video_url"] in seen_urls:
                 continue
 
-            watch_url = urljoin("https://ripcams.com", a_tag["href"].strip())
-            if watch_url in seen_urls:
-                continue
-
-            seen_urls.add(watch_url)
+            seen_urls.add(item["video_url"])
             new_on_page += 1
-
-            # Thumbnail
-            img = art.find("img")
-            thumb = img.get("src") if img else None
-            if thumb and not thumb.startswith("http"):
-                thumb = urljoin("https://ripcams.com", thumb)
-
-            # Duration badge
-            dur_span = art.find("span", class_=re.compile(r"absolute bottom-", re.I))
-            duration = dur_span.get_text(strip=True) if dur_span else None
-
-            # Title
-            h3 = art.find("h3")
-            raw_title = h3.get_text(strip=True) if h3 else (img.get("alt") if img else "Live Cam Video")
-            title = clean_ripcams_title(raw_title)
-
-            # Model Name
-            m_a = art.find("a", href=lambda h: h and h.startswith("/model/"))
-            model_name = clean_ripcams_title(m_a.get_text(strip=True)) if m_a else None
-            if not model_name:
-                model_name = clean_base.split("/")[-1].replace("-", " ").title()
-
-            # Date from URL slug: YYYYMMDD-HHMM
-            date_display, _ = parse_ripcams_date(None, watch_url)
 
             # Check today's date filter if required
             if only_today:
-                m_slug_date = re.search(r"(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})", watch_url)
+                m_slug_date = re.search(r"(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})", item["video_url"])
                 if m_slug_date:
                     y, mo, d, h, mn = map(int, m_slug_date.groups())
                     dt_utc = datetime(y, mo, d, h, mn, tzinfo=timezone.utc)
@@ -376,19 +393,7 @@ def get_ripcams_model_videos(
                             hit_older = True
                         continue
 
-            videos.append({
-                "video_url": watch_url,
-                "url": watch_url,
-                "title": title,
-                "clean_title": title,
-                "thumb": thumb,
-                "thumbnail": thumb,
-                "duration": duration,
-                "date": date_display,
-                "model_name": model_name,
-                "platform": "Stripchat",
-                "site": "ripcams",
-            })
+            videos.append(item)
 
             if len(videos) >= req_limit:
                 break
@@ -401,16 +406,46 @@ def get_ripcams_model_videos(
     return videos
 
 
+def search_ripcams_videos(query: str, page: int = 1, limit: int = 10) -> list[dict]:
+    """Search for videos on RipCams by keyword or model name."""
+    if not query or not query.strip():
+        return []
+
+    q_search = query.strip().replace("-", " ")
+    search_url = f"https://ripcams.com/search?q={quote_plus(q_search)}"
+    if page > 1:
+        search_url += f"&page={page}"
+
+    try:
+        soup = _fetch_soup(search_url)
+    except Exception as e:
+        logger.warning(f"RipCams video search failed for {search_url}: {e}")
+        return []
+
+    results = []
+    seen_urls = set()
+    for art in soup.find_all("article"):
+        item = _parse_ripcams_article(art)
+        if not item or item["video_url"] in seen_urls:
+            continue
+        seen_urls.add(item["video_url"])
+        results.append(item)
+        if len(results) >= limit:
+            break
+
+    return results
+
+
 def search_ripcams_models(query: str, limit: int = 10) -> list[dict]:
     """Search for models on RipCams by query."""
     if not query:
         return []
 
-    # Clean query: replace hyphens with underscores / spaces
+    # Clean query: replace hyphens with spaces for reliable search results
     norm_q = query.strip()
-    q_search = norm_q.replace("-", "_")
+    q_search = norm_q.replace("-", " ")
 
-    search_url = f"https://ripcams.com/search?q={quote(q_search)}"
+    search_url = f"https://ripcams.com/search?q={quote_plus(q_search)}"
     results = []
     seen_urls = set()
 
@@ -421,7 +456,6 @@ def search_ripcams_models(query: str, limit: int = 10) -> list[dict]:
         soup = None
 
     if soup:
-        # Extract model candidates from search articles
         for a in soup.find_all("a", href=lambda h: h and h.startswith("/model/")):
             href = a["href"].strip()
             full_url = urljoin("https://ripcams.com", href)
@@ -433,21 +467,26 @@ def search_ripcams_models(query: str, limit: int = 10) -> list[dict]:
             if not name or name.lower() in ("models", "all models"):
                 continue
 
-            # Model match validation
             q_clean = norm_q.lower().replace("-", " ").replace("_", " ")
             name_clean = name.lower().replace("-", " ").replace("_", " ")
             if q_clean not in name_clean and name_clean not in q_clean:
-                # Also check tokens
                 q_tokens = set(q_clean.split())
                 name_tokens = set(name_clean.split())
                 if not q_tokens.intersection(name_tokens):
                     continue
 
+            thumb = None
+            parent_art = a.find_parent("article")
+            if parent_art:
+                img = parent_art.find("img")
+                if img and img.get("src"):
+                    thumb = urljoin("https://ripcams.com", img["src"])
+
             seen_urls.add(clean_url)
             results.append({
                 "name": name,
                 "url": clean_url,
-                "thumb": None,
+                "thumb": thumb,
             })
             if len(results) >= limit:
                 break

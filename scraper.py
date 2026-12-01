@@ -145,6 +145,7 @@ from engines.ripcams import (
     get_ripcams_model_stats,
     get_ripcams_model_videos,
     search_ripcams_models,
+    search_ripcams_videos,
 )
 
 from engines.camshowrecordings import (
@@ -157,6 +158,8 @@ from engines.camshowrecordings import (
     get_camshowrecordings_model_stats,
     get_camshowrecordings_model_videos,
     search_camshowrecordings,
+    search_camshowrecordings_models,
+    search_camshowrecordings_videos,
 )
 
 from engines.leakedzone import (
@@ -318,6 +321,11 @@ __all__ = [
     "get_livecam_video_details",
     "format_livecam_card",
     "search_livecam_models",
+    "search_ripcams_models",
+    "search_ripcams_videos",
+    "search_camshowrecordings",
+    "search_camshowrecordings_models",
+    "search_camshowrecordings_videos",
     "search_leakedzone_models",
     "search_kvs_models",
     "search_thotchicks_actors",

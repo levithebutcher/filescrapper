@@ -233,7 +233,7 @@ async def callback_query_handler(update: Update, context: ContextTypes.DEFAULT_T
         await _get_target_func("execute_platform_search", execute_platform_search)(update, context, plat, query_text, edit_msg=query.message, page=1)
         return
 
-    if data in ("sp_back_lc", "sp_back_lz", "sp_back_xvid", "sp_back_hs", "sp_back_tc"):
+    if data in ("sp_back_lc", "sp_back_lz", "sp_back_xvid", "sp_back_hs", "sp_back_tc", "sp_back_rip", "sp_back_csr"):
         plat = data.split("_")[2]
         q = context.user_data.get(f"last_{plat}_query", "").strip()
         if q:

@@ -20,7 +20,7 @@ from handlers.session import (
     cancellable_sleep,
 )
 from handlers.commands import stop_command
-from handlers.delivery import send_post_card
+from handlers.delivery import send_post_card, send_livecam_card
 from handlers.scrapers import (
     process_topic_scrape,
     run_livecam_model_scrape,
@@ -58,6 +58,8 @@ from engines.kvs import is_kvs_url
 from engines.thotchicks import is_thotchicks_url
 from engines.mmsdesi import is_mmsdesi_url
 from engines.wordpress import is_wp_url
+from engines.ripcams import is_ripcams_url, get_ripcams_video_details
+from engines.camshowrecordings import is_camshowrecordings_url, get_camshowrecordings_video_details
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +110,7 @@ async def _extract_and_send_search_item(bot, chat_id: int, user_id, plat: str, t
     proc_topic = _get_target_func("process_topic_scrape", process_topic_scrape)
 
     extractor_by_plat = None
+    use_livecam_card = False
     if plat in ("all", "global"):
         if is_leakedzone_url(url):
             extractor_by_plat = ("get_leakedzone_video_details", get_leakedzone_video_details)
@@ -119,6 +122,12 @@ async def _extract_and_send_search_item(bot, chat_id: int, user_id, plat: str, t
             extractor_by_plat = ("get_mmsdesi_video_details", get_mmsdesi_video_details)
         elif is_wp_url(url):
             extractor_by_plat = ("get_wp_post_details", get_wp_post_details)
+        elif is_ripcams_url(url):
+            extractor_by_plat = ("get_ripcams_video_details", get_ripcams_video_details)
+            use_livecam_card = True
+        elif is_camshowrecordings_url(url):
+            extractor_by_plat = ("get_camshowrecordings_video_details", get_camshowrecordings_video_details)
+            use_livecam_card = True
         elif is_mmsvibex_photo_url(url):
             extractor_by_plat = ("get_mmsvibex_photo_details", get_mmsvibex_photo_details)
         elif "mmsvibex" in url.lower():
@@ -137,13 +146,23 @@ async def _extract_and_send_search_item(bot, chat_id: int, user_id, plat: str, t
         extractor_by_plat = ("get_thotchicks_video_details", get_thotchicks_video_details)
     elif plat in ("desi", "mmsdesi"):
         extractor_by_plat = ("get_mmsdesi_video_details", get_mmsdesi_video_details)
+    elif plat in ("rip", "ripcams"):
+        extractor_by_plat = ("get_ripcams_video_details", get_ripcams_video_details)
+        use_livecam_card = True
+    elif plat in ("csr", "camshowrecordings"):
+        extractor_by_plat = ("get_camshowrecordings_video_details", get_camshowrecordings_video_details)
+        use_livecam_card = True
     elif plat.startswith("wp_") or plat == "wplock":
         extractor_by_plat = ("get_wp_post_details", get_wp_post_details)
 
     if extractor_by_plat:
         fn_name, fallback_fn = extractor_by_plat
         details = await asyncio.to_thread(_get_target_func(fn_name, fallback_fn), url)
-        await send_card(bot, chat_id, details, user_id=user_id)
+        if use_livecam_card:
+            target_lc_card = _get_target_func("send_livecam_card", send_livecam_card)
+            await target_lc_card(bot, chat_id, details, user_id=user_id)
+        else:
+            await send_card(bot, chat_id, details, user_id=user_id)
     else:
         await proc_topic(bot=bot, chat_id=chat_id, url=url, user_id=user_id, topic_meta=topic)
 

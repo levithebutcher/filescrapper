@@ -1369,9 +1369,11 @@ class TestBot(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(grid[4][1].callback_data, "sp_choose:xvid")
         self.assertEqual(grid[4][2].callback_data, "sp_choose:hs")
 
-        # Row 5: ThotChicks
-        self.assertEqual(len(grid[5]), 1)
+        # Row 5: ThotChicks, RipCams, CamShowRecordings
+        self.assertEqual(len(grid[5]), 3)
         self.assertEqual(grid[5][0].callback_data, "sp_choose:tc")
+        self.assertEqual(grid[5][1].callback_data, "sp_choose:rip")
+        self.assertEqual(grid[5][2].callback_data, "sp_choose:csr")
 
         # Last Row: Back, Cancel
         last_row = grid[-1]
@@ -1406,6 +1408,53 @@ class TestBot(unittest.IsolatedAsyncioTestCase):
         self.assertIn("sp_wpcats:omaal", btn_data)
         self.assertIn("cb_search", btn_data)
         self.assertIn("sp_cancel", btn_data)
+
+    async def test_sp_choose_rip_and_csr_callbacks(self):
+        """Test tapping RipCams and CamShowRecordings buttons in /search opens keyword prompt."""
+        from bot import callback_query_handler
+
+        for plat, expected_label in [("rip", "RipCams"), ("csr", "CamShowRecordings")]:
+            context = MagicMock()
+            context.user_data = {}
+            update = MagicMock()
+            query = AsyncMock()
+            query.data = f"sp_choose:{plat}"
+            query.message.chat_id = 12345
+            query.message.message_id = 999
+            update.callback_query = query
+
+            await callback_query_handler(update, context)
+            self.assertEqual(context.user_data["awaiting_search_flow"]["plat"], plat)
+            args, _ = query.edit_message_text.call_args
+            self.assertIn(expected_label, args[0])
+
+    @patch("handlers.search_flow.search_ripcams_models")
+    @patch("handlers.search_flow.search_camshowrecordings_models")
+    async def test_execute_platform_search_rip_and_csr_model_mode(self, mock_csr, mock_rip):
+        """Test execute_platform_search routes rip and csr in model mode to sp_mdl buttons."""
+        from handlers.search_flow import execute_platform_search
+        from handlers.session import set_search_mode
+
+        set_search_mode("model")
+        mock_rip.return_value = [{"name": "Virgin_pika", "url": "https://ripcams.com/model/virgin-pika", "thumb": None}]
+        mock_csr.return_value = [{"name": "Virgin Pika", "url": "https://www.camshowrecordings.com/model/virgin_pika", "thumb": None}]
+
+        for plat, expected_name in [("rip", "Virgin_pika"), ("csr", "Virgin Pika")]:
+            context = MagicMock()
+            context.user_data = {}
+            context.bot = AsyncMock()
+            update = MagicMock()
+            update.effective_chat.id = 12345
+            edit_msg = AsyncMock()
+            edit_msg.chat_id = 12345
+            edit_msg.message_id = 111
+            edit_msg.edit_text = AsyncMock(return_value=edit_msg)
+
+            await execute_platform_search(update, context, plat, "virgin pika", edit_msg=edit_msg)
+            args, kwargs = edit_msg.edit_text.call_args
+            markup = kwargs.get("reply_markup")
+            btn_texts = [b.text for row in markup.inline_keyboard for b in row]
+            self.assertTrue(any(expected_name in t for t in btn_texts))
 
     @patch("bot.get_wp_categories")
     async def test_sp_wpcats_callback(self, mock_cats):

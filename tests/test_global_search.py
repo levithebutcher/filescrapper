@@ -132,7 +132,9 @@ class TestGlobalSearch(unittest.TestCase):
              patch("handlers.global_search.get_wp_listing_posts", return_value=[]) as mock_wp, \
              patch("handlers.global_search.search_mmsdesi", return_value=[]) as mock_desi, \
              patch("handlers.global_search.search_mmsvibex", return_value=[]) as mock_vibex, \
-             patch("handlers.global_search.search_forum", return_value=[]) as mock_forum:
+             patch("handlers.global_search.search_forum", return_value=[]) as mock_forum, \
+             patch("handlers.global_search.search_ripcams_videos", return_value=[]) as mock_rip, \
+             patch("handlers.global_search.search_camshowrecordings_videos", return_value=[]) as mock_csr:
 
             asyncio.run(execute_global_search("test query", page=3, limit_per_engine=5))
 
@@ -142,6 +144,9 @@ class TestGlobalSearch(unittest.TestCase):
             self.assertEqual(mock_lz.call_args_list[0][0][1], 3)
             # Check page=3 was passed to search_thotchicks (args: query, page, limit)
             self.assertEqual(mock_tc.call_args_list[0][0][1], 3)
+            # Check page=3 was passed to RipCams and CamShowRecordings video search
+            self.assertEqual(mock_rip.call_args_list[0][0][1], 3)
+            self.assertEqual(mock_csr.call_args_list[0][0][1], 3)
 
     def test_kvs_and_leakedzone_pagination_urls(self):
         """Verify KVS and LeakedZone construct correct URL query parameters for page 2."""

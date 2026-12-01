@@ -892,6 +892,11 @@ class TestEngines(unittest.TestCase):
             self.assertEqual(videos[0]["duration"], "7:52")
             self.assertEqual(videos[0]["video_url"], "https://ripcams.com/watch/207966/virgin-pika-stripchat-20261123-0301")
 
+            from engines.ripcams import search_ripcams_videos
+            search_vids = search_ripcams_videos("virgin_pika", page=1, limit=5)
+            self.assertEqual(len(search_vids), 1)
+            self.assertEqual(search_vids[0]["platform_name"], "RipCams")
+
     def test_camshowrecordings_engine_and_livecam_routing(self):
         """Verify CamShowRecordings engine extraction, URL date parsing, and livecam delegation."""
         from engines.camshowrecordings import (
@@ -974,6 +979,11 @@ class TestEngines(unittest.TestCase):
             vids = get_livecam_model_videos(mod_url, limit=5)
             self.assertEqual(len(vids), 1)
             self.assertEqual(vids[0]["video_url"], vid_url)
+
+            from engines.camshowrecordings import search_camshowrecordings_videos
+            csr_vids = search_camshowrecordings_videos("virgin_pika", page=1, limit=5)
+            self.assertEqual(len(csr_vids), 1)
+            self.assertEqual(csr_vids[0]["platform_name"], "CamShowRecordings")
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ import re
 import html
 import logging
 from datetime import datetime, timezone, timedelta
-from urllib.parse import urljoin, quote
+from urllib.parse import urljoin, quote, quote_plus
 
 from bs4 import BeautifulSoup
 
@@ -232,6 +232,50 @@ def get_camshowrecordings_model_stats(model_url: str) -> dict:
     }
 
 
+def _parse_camshow_article(art) -> tuple[dict | None, datetime | None]:
+    """Extract normalized video item and optional datetime from a CamShowRecordings article card."""
+    a_tag = art.find("a", href=lambda h: h and re.search(r"/\d{4}/\d{2}/\d{2}/", h))
+    if not a_tag:
+        return None, None
+
+    video_url = urljoin("https://www.camshowrecordings.com", a_tag["href"].strip())
+
+    img = art.find("img")
+    thumb = img.get("src") if img else None
+    if thumb and not thumb.startswith("http"):
+        thumb = urljoin("https://www.camshowrecordings.com", thumb)
+
+    h2 = art.find(["h2", "h3", "h4"])
+    raw_title = h2.get_text(strip=True) if h2 else a_tag.get_text(strip=True)
+    title = clean_camshow_title(raw_title)
+
+    m_d = re.search(r"/(\d{4})/(\d{2})/(\d{2})/", video_url)
+    date_display = "Recent"
+    dt_obj = None
+    if m_d:
+        y, mo, d = m_d.groups()
+        dt_obj = datetime(int(y), int(mo), int(d), tzinfo=timezone.utc)
+        date_display = dt_obj.strftime("%d %b %Y")
+
+    model_name = extract_model_from_camshow_url(video_url)
+
+    return {
+        "video_url": video_url,
+        "post_url": video_url,
+        "url": video_url,
+        "title": title or model_name,
+        "clean_title": title or model_name,
+        "thumb": thumb,
+        "thumbnail": thumb,
+        "duration": None,
+        "date": date_display,
+        "model_name": model_name,
+        "platform": "Stripchat",
+        "platform_name": "CamShowRecordings",
+        "site": "camshowrecordings",
+    }, dt_obj
+
+
 def get_camshowrecordings_model_videos(
     model_url: str,
     only_today: bool = False,
@@ -262,64 +306,27 @@ def get_camshowrecordings_model_videos(
 
         articles = soup.find_all("article")
         if not articles:
-            # Fallback to links matching date structure
             articles = soup.find_all("div", class_=re.compile(r"post|video|item", re.I))
 
         hit_older = False
         new_on_page = 0
 
         for art in articles:
-            a_tag = art.find("a", href=lambda h: h and re.search(r"/\d{4}/\d{2}/\d{2}/", h))
-            if not a_tag:
+            item, dt_obj = _parse_camshow_article(art)
+            if not item or item["video_url"] in seen_urls:
                 continue
 
-            video_url = urljoin("https://www.camshowrecordings.com", a_tag["href"].strip())
-            if video_url in seen_urls:
-                continue
-
-            seen_urls.add(video_url)
+            seen_urls.add(item["video_url"])
             new_on_page += 1
 
-            # Thumbnail
-            img = art.find("img")
-            thumb = img.get("src") if img else None
-            if thumb and not thumb.startswith("http"):
-                thumb = urljoin("https://www.camshowrecordings.com", thumb)
+            if only_today and dt_obj:
+                now_utc = datetime.now(timezone.utc)
+                if dt_obj.date() != now_utc.date():
+                    if dt_obj.date() < now_utc.date():
+                        hit_older = True
+                    continue
 
-            # Title
-            h2 = art.find(["h2", "h3", "h4"])
-            raw_title = h2.get_text(strip=True) if h2 else a_tag.get_text(strip=True)
-            title = clean_camshow_title(raw_title)
-
-            # Date from URL
-            m_d = re.search(r"/(\d{4})/(\d{2})/(\d{2})/", video_url)
-            date_display = "Recent"
-            if m_d:
-                y, mo, d = m_d.groups()
-                dt_obj = datetime(int(y), int(mo), int(d), tzinfo=timezone.utc)
-                date_display = dt_obj.strftime("%d %b %Y")
-                if only_today:
-                    now_utc = datetime.now(timezone.utc)
-                    if dt_obj.date() != now_utc.date():
-                        if dt_obj.date() < now_utc.date():
-                            hit_older = True
-                        continue
-
-            model_name = extract_model_from_camshow_url(video_url)
-
-            videos.append({
-                "video_url": video_url,
-                "url": video_url,
-                "title": title or model_name,
-                "clean_title": title or model_name,
-                "thumb": thumb,
-                "thumbnail": thumb,
-                "duration": None,
-                "date": date_display,
-                "model_name": model_name,
-                "platform": "Stripchat",
-                "site": "camshowrecordings",
-            })
+            videos.append(item)
 
             if len(videos) >= req_limit:
                 break
@@ -332,8 +339,44 @@ def get_camshowrecordings_model_videos(
     return videos
 
 
-def search_camshowrecordings(query: str, limit: int = 10) -> list[dict]:
-    """Search for models or recordings on CamShowRecordings by query."""
+def search_camshowrecordings_videos(query: str, page: int = 1, limit: int = 10) -> list[dict]:
+    """Search for video recordings on CamShowRecordings by keyword."""
+    if not query or not query.strip():
+        return []
+
+    norm_q = query.strip()
+    search_url = (
+        f"https://www.camshowrecordings.com/page/{page}/?s={quote_plus(norm_q)}"
+        if page > 1
+        else f"https://www.camshowrecordings.com/?s={quote_plus(norm_q)}"
+    )
+
+    try:
+        soup = _fetch_soup(search_url)
+    except Exception as e:
+        logger.debug(f"CamShowRecordings video search note for {search_url}: {e}")
+        return []
+
+    articles = soup.find_all("article")
+    if not articles:
+        articles = soup.find_all("div", class_=re.compile(r"post|video|item", re.I))
+
+    results = []
+    seen_urls = set()
+    for art in articles:
+        item, _ = _parse_camshow_article(art)
+        if not item or item["video_url"] in seen_urls:
+            continue
+        seen_urls.add(item["video_url"])
+        results.append(item)
+        if len(results) >= limit:
+            break
+
+    return results
+
+
+def search_camshowrecordings_models(query: str, limit: int = 10) -> list[dict]:
+    """Search for models on CamShowRecordings by query."""
     if not query:
         return []
 
@@ -358,7 +401,7 @@ def search_camshowrecordings(query: str, limit: int = 10) -> list[dict]:
 
     # Try standard WordPress search
     if not results:
-        search_url = f"https://www.camshowrecordings.com/?s={quote(norm_q)}"
+        search_url = f"https://www.camshowrecordings.com/?s={quote_plus(norm_q)}"
         try:
             s_soup = _fetch_soup(search_url)
             if s_soup:
@@ -380,6 +423,11 @@ def search_camshowrecordings(query: str, limit: int = 10) -> list[dict]:
             logger.debug(f"CamShowRecordings search note: {e}")
 
     return results
+
+
+def search_camshowrecordings(query: str, limit: int = 10) -> list[dict]:
+    """Backward-compatible alias for model search on CamShowRecordings."""
+    return search_camshowrecordings_models(query, limit=limit)
 
 
 class CamShowRecordingsEngine(BaseEngine):
