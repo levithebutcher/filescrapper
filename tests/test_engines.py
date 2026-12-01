@@ -985,6 +985,26 @@ class TestEngines(unittest.TestCase):
             self.assertEqual(len(csr_vids), 1)
             self.assertEqual(csr_vids[0]["platform_name"], "CamShowRecordings")
 
+        # Fallback direct anchor extraction without <article> wrapper
+        mock_mod_list = """
+        <html>
+        <body>
+            <main>
+                <li><a href="/2026/11/26/stripchat-virgin_pika-18-57-20" title="Stripchat Virgin Pika">Stripchat Virgin Pika</a></li>
+            </main>
+        </body>
+        </html>
+        """
+        with patch("engines.camshowrecordings._fetch_soup", return_value=BeautifulSoup(mock_mod_list, "html.parser")):
+            fallback_vids = get_livecam_model_videos(mod_url, limit=5)
+            self.assertEqual(len(fallback_vids), 1)
+            self.assertEqual(fallback_vids[0]["video_url"], vid_url)
+
+        # Anti-bot / HTTP 403 block raises descriptive error on initial fetch
+        with patch("engines.camshowrecordings._fetch_soup", side_effect=RuntimeError("403 Forbidden")):
+            with self.assertRaises(RuntimeError):
+                get_livecam_model_videos(mod_url, limit=5)
+
 
 if __name__ == "__main__":
     unittest.main()

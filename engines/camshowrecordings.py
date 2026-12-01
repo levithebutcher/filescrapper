@@ -276,6 +276,85 @@ def _parse_camshow_article(art) -> tuple[dict | None, datetime | None]:
     }, dt_obj
 
 
+def _is_antibot_block(err_or_soup) -> bool:
+    """Detect whether a fetch error or HTML page indicates an anti-bot or proof-of-work gate."""
+    text = str(err_or_soup or "").lower()
+    return any(
+        sig in text
+        for sig in (
+            "403",
+            "forbidden",
+            "cloudflare",
+            "just a moment",
+            "verifygate",
+            "<title>bot check</title>",
+            "cf-mitigated",
+        )
+    )
+
+
+def _extract_camshow_items_from_soup(soup: BeautifulSoup) -> list[tuple[dict, datetime | None]]:
+    """Extract normalized video items from article/post containers or direct date-permalink anchors."""
+    containers = soup.find_all("article")
+    if not containers:
+        containers = soup.find_all("div", class_=re.compile(r"post|video|item|thumb|entry", re.I))
+
+    parsed: list[tuple[dict, datetime | None]] = []
+    seen_urls: set[str] = set()
+
+    for art in containers:
+        item, dt_obj = _parse_camshow_article(art)
+        if item and item["video_url"] not in seen_urls:
+            seen_urls.add(item["video_url"])
+            parsed.append((item, dt_obj))
+
+    if parsed:
+        return parsed
+
+    # Fallback: scan direct date-permalink anchors if container wrappers use non-standard classes
+    for a_tag in soup.find_all("a", href=lambda h: h and re.search(r"/\d{4}/\d{2}/\d{2}/", h)):
+        wrapper = a_tag.parent if a_tag.parent else a_tag
+        item, dt_obj = _parse_camshow_article(wrapper)
+        if not item:
+            video_url = urljoin("https://www.camshowrecordings.com", a_tag["href"].strip())
+            if video_url in seen_urls:
+                continue
+            raw_title = a_tag.get("title") or a_tag.get_text(strip=True) or ""
+            title = clean_camshow_title(raw_title)
+            model_name = extract_model_from_camshow_url(video_url)
+            m_d = re.search(r"/(\d{4})/(\d{2})/(\d{2})/", video_url)
+            date_display = "Recent"
+            dt_obj = None
+            if m_d:
+                y, mo, d = m_d.groups()
+                dt_obj = datetime(int(y), int(mo), int(d), tzinfo=timezone.utc)
+                date_display = dt_obj.strftime("%d %b %Y")
+            img = a_tag.find("img")
+            thumb = img.get("src") if img else None
+            if thumb and not thumb.startswith("http"):
+                thumb = urljoin("https://www.camshowrecordings.com", thumb)
+            item = {
+                "video_url": video_url,
+                "post_url": video_url,
+                "url": video_url,
+                "title": title or model_name,
+                "clean_title": title or model_name,
+                "thumb": thumb,
+                "thumbnail": thumb,
+                "duration": None,
+                "date": date_display,
+                "model_name": model_name,
+                "platform": "Stripchat",
+                "platform_name": "CamShowRecordings",
+                "site": "camshowrecordings",
+            }
+        if item["video_url"] not in seen_urls:
+            seen_urls.add(item["video_url"])
+            parsed.append((item, dt_obj))
+
+    return parsed
+
+
 def get_camshowrecordings_model_videos(
     model_url: str,
     only_today: bool = False,
@@ -302,18 +381,28 @@ def get_camshowrecordings_model_videos(
             soup = _fetch_soup(target_url)
         except Exception as e:
             logger.warning(f"Could not fetch CamShowRecordings model page {current_page} ({target_url}): {e}")
+            if current_page == page_to_start and _is_antibot_block(e):
+                raise RuntimeError(
+                    "CamShowRecordings blocked the request with an anti-bot / Cloudflare Bot Check gate (HTTP 403)."
+                )
             break
 
-        articles = soup.find_all("article")
-        if not articles:
-            articles = soup.find_all("div", class_=re.compile(r"post|video|item", re.I))
+        if _is_antibot_block(soup):
+            if current_page == page_to_start:
+                raise RuntimeError(
+                    "CamShowRecordings returned an anti-bot / Bot Check gate instead of model posts."
+                )
+            break
+
+        parsed_items = _extract_camshow_items_from_soup(soup)
+        if not parsed_items:
+            break
 
         hit_older = False
         new_on_page = 0
 
-        for art in articles:
-            item, dt_obj = _parse_camshow_article(art)
-            if not item or item["video_url"] in seen_urls:
+        for item, dt_obj in parsed_items:
+            if item["video_url"] in seen_urls:
                 continue
 
             seen_urls.add(item["video_url"])
@@ -357,17 +446,11 @@ def search_camshowrecordings_videos(query: str, page: int = 1, limit: int = 10) 
         logger.debug(f"CamShowRecordings video search note for {search_url}: {e}")
         return []
 
-    articles = soup.find_all("article")
-    if not articles:
-        articles = soup.find_all("div", class_=re.compile(r"post|video|item", re.I))
+    if _is_antibot_block(soup):
+        return []
 
     results = []
-    seen_urls = set()
-    for art in articles:
-        item, _ = _parse_camshow_article(art)
-        if not item or item["video_url"] in seen_urls:
-            continue
-        seen_urls.add(item["video_url"])
+    for item, _ in _extract_camshow_items_from_soup(soup):
         results.append(item)
         if len(results) >= limit:
             break
@@ -384,11 +467,15 @@ def search_camshowrecordings_models(query: str, limit: int = 10) -> list[dict]:
     slug = re.sub(r"[^a-zA-Z0-9_\-]+", "_", norm_q).strip("_").lower()
 
     results = []
+    blocked_err = None
+
     # Try direct model URL first
     direct_url = f"https://www.camshowrecordings.com/model/{slug}"
     try:
         soup = _fetch_soup(direct_url)
-        if soup and (soup.find("article") or bool(re.search(r"/\d{4}/\d{2}/\d{2}/", str(soup)))):
+        if _is_antibot_block(soup):
+            blocked_err = "CamShowRecordings returned an anti-bot / Bot Check gate instead of model posts."
+        elif soup and (soup.find("article") or bool(re.search(r"/\d{4}/\d{2}/\d{2}/", str(soup)))):
             h1 = soup.find("h1")
             name = clean_camshow_title(h1.get_text(strip=True)) if h1 else slug.replace("_", " ").title()
             results.append({
@@ -396,15 +483,18 @@ def search_camshowrecordings_models(query: str, limit: int = 10) -> list[dict]:
                 "url": direct_url,
                 "thumb": None,
             })
-    except Exception:
-        pass
+    except Exception as e:
+        if _is_antibot_block(e):
+            blocked_err = "CamShowRecordings blocked the request with an anti-bot / Cloudflare Bot Check gate (HTTP 403)."
 
     # Try standard WordPress search
-    if not results:
+    if not results and not blocked_err:
         search_url = f"https://www.camshowrecordings.com/?s={quote_plus(norm_q)}"
         try:
             s_soup = _fetch_soup(search_url)
-            if s_soup:
+            if _is_antibot_block(s_soup):
+                blocked_err = "CamShowRecordings returned an anti-bot / Bot Check gate instead of search results."
+            elif s_soup:
                 seen_urls = set()
                 for a in s_soup.find_all("a", href=True):
                     h = a["href"].strip()
@@ -420,7 +510,13 @@ def search_camshowrecordings_models(query: str, limit: int = 10) -> list[dict]:
                             if len(results) >= limit:
                                 break
         except Exception as e:
-            logger.debug(f"CamShowRecordings search note: {e}")
+            if _is_antibot_block(e):
+                blocked_err = "CamShowRecordings blocked the request with an anti-bot / Cloudflare Bot Check gate (HTTP 403)."
+            else:
+                logger.debug(f"CamShowRecordings search note: {e}")
+
+    if not results and blocked_err:
+        raise RuntimeError(blocked_err)
 
     return results
 
