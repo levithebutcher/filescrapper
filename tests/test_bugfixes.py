@@ -112,6 +112,8 @@ class TestBugFixes(unittest.IsolatedAsyncioTestCase):
              patch("handlers.global_search.get_wp_listing_posts", return_value=[]), \
              patch("handlers.global_search.search_mmsdesi", return_value=[]), \
              patch("handlers.global_search.search_mmsvibex", return_value=[]), \
+             patch("handlers.global_search.search_ripcams_videos", return_value=[]), \
+             patch("handlers.global_search.search_camshowrecordings_videos", return_value=[]), \
              patch("handlers.global_search.search_forum", return_value=[]) as mock_forum:
             await execute_global_search("sample", page=4, limit_per_engine=5)
             mock_forum.assert_called_once()
