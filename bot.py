@@ -275,8 +275,39 @@ def main():
     app.add_error_handler(error_handler)
 
     logger.info("✅ Bot initialized and listening for updates...")
+    start_health_server()
     print("🚀 Bot is LIVE! Press Ctrl+C to stop.")
     app.run_polling()
+
+
+def start_health_server():
+    """Start a lightweight HTTP health-check server when PORT is set (e.g. on Render)."""
+    port_str = os.getenv("PORT", "").strip()
+    if not port_str:
+        return
+    try:
+        port = int(port_str)
+    except ValueError:
+        logger.warning(f"Invalid PORT value: {port_str!r}; skipping health server.")
+        return
+
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    class _HealthHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b"OK")
+
+        def log_message(self, format, *args):
+            return
+
+    server = ThreadingHTTPServer(("0.0.0.0", port), _HealthHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    logger.info(f"🌐 Health-check server listening on 0.0.0.0:{port}")
 
 
 if __name__ == "__main__":
