@@ -229,7 +229,6 @@ def build_search_platform_keyboard() -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton("💃 ThotChicks", callback_data="sp_choose:tc"),
             InlineKeyboardButton("🎥 RipCams", callback_data="sp_choose:rip"),
-            InlineKeyboardButton("📽️ CamShowRec", callback_data="sp_choose:csr"),
         ],
         [
             InlineKeyboardButton("🔙 Back", callback_data="cb_main_menu"),
@@ -267,7 +266,6 @@ def build_search_execute_platform_keyboard() -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton("💃 ThotChicks", callback_data="sp_do:tc"),
             InlineKeyboardButton("🎥 RipCams", callback_data="sp_do:rip"),
-            InlineKeyboardButton("📽️ CamShowRec", callback_data="sp_do:csr"),
         ],
         [
             InlineKeyboardButton("🔙 Back", callback_data="cb_search"),

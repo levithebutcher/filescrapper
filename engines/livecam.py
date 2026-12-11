@@ -30,14 +30,6 @@ from engines.ripcams import (
     get_ripcams_model_stats,
     get_ripcams_model_videos,
 )
-from engines.camshowrecordings import (
-    is_camshowrecordings_url,
-    is_camshowrecordings_video_url,
-    is_camshowrecordings_model_url,
-    get_camshowrecordings_video_details,
-    get_camshowrecordings_model_stats,
-    get_camshowrecordings_model_videos,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +39,7 @@ def is_livecam_url(url: str) -> bool:
     if not url or not isinstance(url, str):
         return False
     u = url.lower().strip()
-    return "livecamrips.to" in u or "livecamrips.com" in u or is_ripcams_url(url) or is_camshowrecordings_url(url)
+    return "livecamrips.to" in u or "livecamrips.com" in u or is_ripcams_url(url)
 
 
 def is_livecam_video_url(url: str) -> bool:
@@ -56,8 +48,6 @@ def is_livecam_video_url(url: str) -> bool:
         return False
     if is_ripcams_url(url):
         return is_ripcams_video_url(url)
-    if is_camshowrecordings_url(url):
-        return is_camshowrecordings_video_url(url)
     u = url.lower().strip()
     return "/video/" in u
 
@@ -68,8 +58,6 @@ def is_livecam_model_url(url: str) -> bool:
         return False
     if is_ripcams_url(url):
         return is_ripcams_model_url(url)
-    if is_camshowrecordings_url(url):
-        return is_camshowrecordings_model_url(url)
     u = url.lower().strip()
     return "/model/" in u or "/models/" in u
 
@@ -134,8 +122,6 @@ def get_livecam_model_stats(model_url: str) -> dict:
     """Fetch model page metadata: model name, total pages, and estimated total videos."""
     if is_ripcams_url(model_url):
         return get_ripcams_model_stats(model_url)
-    if is_camshowrecordings_url(model_url):
-        return get_camshowrecordings_model_stats(model_url)
 
     clean_base = model_url.split("?")[0].split("#")[0].rstrip("/")
     parts = [p for p in clean_base.split("/") if p]
@@ -192,15 +178,6 @@ def get_livecam_model_videos(
     """Extract video items from a LiveCam model page in sorted order."""
     if is_ripcams_url(model_url):
         return get_ripcams_model_videos(
-            model_url,
-            only_today=only_today,
-            limit=limit,
-            sort_by=sort_by,
-            start_page=start_page,
-            **kwargs,
-        )
-    if is_camshowrecordings_url(model_url):
-        return get_camshowrecordings_model_videos(
             model_url,
             only_today=only_today,
             limit=limit,
@@ -334,8 +311,6 @@ def get_livecam_video_details(video_url: str) -> dict:
     """Fetch video details from webcam recording video page, including iframe streaming embeds."""
     if is_ripcams_url(video_url):
         return get_ripcams_video_details(video_url)
-    if is_camshowrecordings_url(video_url):
-        return get_camshowrecordings_video_details(video_url)
 
     soup = None
     try:

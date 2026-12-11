@@ -230,14 +230,13 @@ async def _handle_sp_choose(plat: str, query, context: ContextTypes.DEFAULT_TYPE
                 "✏️ <i>Please send the keyword or model name to search (e.g. <code>GoddessAnna</code>):</i></blockquote>"
             ),
         )
-    elif plat in ("lz", "xvid", "hs", "tc", "rip", "csr"):
+    elif plat in ("lz", "xvid", "hs", "tc", "rip"):
         meta = {
             "lz": ("🔓 LeakedZone", "Jasmine Sherni"),
             "xvid": ("📺 X-Video Tube", "Jasmine Sherni"),
             "hs": ("🔞 HornySapiens", "Jasmine Sherni"),
             "tc": ("💃 ThotChicks", "Jasmine Sherni"),
             "rip": ("🎥 RipCams", "Virgin_pika"),
-            "csr": ("📽️ CamShowRecordings", "virgin_pika"),
         }[plat]
         plat_base, example_q = meta
         mode = get_search_mode(context=context)

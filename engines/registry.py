@@ -15,7 +15,6 @@ from engines.kvs import KvsEngine
 from engines.thotchicks import ThotChicksEngine
 from engines.mmsdesi import MmsDesiEngine
 from engines.ripcams import RipCamsEngine
-from engines.camshowrecordings import CamShowRecordingsEngine
 from engines.universal import UniversalFallbackEngine
 
 
@@ -91,10 +90,7 @@ registry.register(MmsDesiEngine())
 # 9. RipCams Engine (ripcams.com)
 registry.register(RipCamsEngine())
 
-# 10. CamShowRecordings Engine (camshowrecordings.com)
-registry.register(CamShowRecordingsEngine())
-
-# 11. Universal Fallback Engine (for unknown/new domains)
+# 10. Universal Fallback Engine (for unknown/new domains)
 registry.register(UniversalFallbackEngine())
 
 

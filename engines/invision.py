@@ -265,6 +265,7 @@ def get_forum_topics(
     topics = []
     seen = set()
     current_page = start_page
+    soup = None
 
     if active_date_filter:
         max_pages = start_page + 9
@@ -325,7 +326,7 @@ def get_forum_topics(
 
         current_page += 1
 
-    if not topics and not active_date_filter:
+    if not topics and not active_date_filter and soup is not None:
         subforum_links = []
         for a in soup.find_all("a", href=True):
             href = a["href"].strip()

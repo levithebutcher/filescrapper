@@ -18,7 +18,6 @@ from engines.thotchicks import search_thotchicks
 from engines.mmsdesi import search_mmsdesi
 from engines.wordpress import get_wp_listing_posts
 from engines.ripcams import search_ripcams_videos
-from engines.camshowrecordings import search_camshowrecordings_videos
 from scraper import (
     search_mmsvibex,
     search_forum,
@@ -184,7 +183,6 @@ async def execute_global_search(
         _safe_search("MMSVibex", search_mmsvibex, clean_q, page, limit_per_engine),
         _safe_search("DropMMS", search_forum, clean_q, limit=limit_per_engine, page=page),
         _safe_search("RipCams", search_ripcams_videos, clean_q, page, limit_per_engine),
-        _safe_search("CamShowRecordings", search_camshowrecordings_videos, clean_q, page, limit_per_engine),
     ]
 
     all_engine_results = await asyncio.gather(*tasks, return_exceptions=True)

@@ -897,113 +897,12 @@ class TestEngines(unittest.TestCase):
             self.assertEqual(len(search_vids), 1)
             self.assertEqual(search_vids[0]["platform_name"], "RipCams")
 
-    def test_camshowrecordings_engine_and_livecam_routing(self):
-        """Verify CamShowRecordings engine extraction, URL date parsing, and livecam delegation."""
-        from engines.camshowrecordings import (
-            CamShowRecordingsEngine,
-            is_camshowrecordings_url,
-            is_camshowrecordings_video_url,
-            is_camshowrecordings_model_url,
-            clean_camshow_title,
-            extract_model_from_camshow_url,
-            get_camshowrecordings_video_details,
-            get_camshowrecordings_model_stats,
-            get_camshowrecordings_model_videos,
-        )
-        from engines.livecam import (
-            is_livecam_url,
-            is_livecam_video_url,
-            is_livecam_model_url,
-            get_livecam_video_details,
-            get_livecam_model_stats,
-            get_livecam_model_videos,
-        )
-
-        vid_url = "https://www.camshowrecordings.com/2026/11/26/stripchat-virgin_pika-18-57-20"
-        mod_url = "https://www.camshowrecordings.com/model/virgin_pika"
-
-        # URL recognizers
-        self.assertTrue(is_camshowrecordings_url(vid_url))
-        self.assertTrue(is_camshowrecordings_video_url(vid_url))
-        self.assertTrue(is_camshowrecordings_model_url(mod_url))
-        self.assertTrue(is_livecam_url(vid_url))
-        self.assertTrue(is_livecam_video_url(vid_url))
-        self.assertTrue(is_livecam_model_url(mod_url))
-
-        # Engine registry
-        e = get_engine_for_url(vid_url)
-        self.assertIsInstance(e, CamShowRecordingsEngine)
-        self.assertEqual(e.name, "CamShowRecordings")
-
-        # Helpers
-        self.assertEqual(clean_camshow_title("stripchat-virgin_pika-18-57-20"), "virgin_pika")
-        self.assertEqual(extract_model_from_camshow_url(vid_url), "Virgin Pika")
-        self.assertEqual(extract_model_from_camshow_url(mod_url), "Virgin Pika")
-
-        # Mock video page
-        mock_vid = """
-        <html>
-        <head>
-            <meta property="og:image" content="https://www.camshowrecordings.com/thumb.jpg" />
-        </head>
-        <body>
-            <h1>Stripchat Virgin Pika Recording</h1>
-            <iframe src="https://streamtape.com/e/abc999"></iframe>
-        </body>
-        </html>
-        """
-        with patch("engines.camshowrecordings._fetch_soup", return_value=BeautifulSoup(mock_vid, "html.parser")):
-            details = get_livecam_video_details(vid_url)
-            self.assertEqual(details["platform_name"], "CamShowRecordings")
-            self.assertIn("https://streamtape.com/e/abc999", details["streaming_links"])
-            self.assertEqual(details["thumbnail"], "https://www.camshowrecordings.com/thumb.jpg")
-
-        # Mock model page
-        mock_mod = """
-        <html>
-        <body>
-            <h1>Virgin Pika</h1>
-            <article>
-                <a href="https://www.camshowrecordings.com/2026/11/26/stripchat-virgin_pika-18-57-20">
-                    <img src="https://www.camshowrecordings.com/thumb.jpg" />
-                    <h2>Stripchat Virgin Pika</h2>
-                </a>
-            </article>
-        </body>
-        </html>
-        """
-        with patch("engines.camshowrecordings._fetch_soup", return_value=BeautifulSoup(mock_mod, "html.parser")):
-            stats = get_livecam_model_stats(mod_url)
-            self.assertEqual(stats["name"], "Virgin Pika")
-
-            vids = get_livecam_model_videos(mod_url, limit=5)
-            self.assertEqual(len(vids), 1)
-            self.assertEqual(vids[0]["video_url"], vid_url)
-
-            from engines.camshowrecordings import search_camshowrecordings_videos
-            csr_vids = search_camshowrecordings_videos("virgin_pika", page=1, limit=5)
-            self.assertEqual(len(csr_vids), 1)
-            self.assertEqual(csr_vids[0]["platform_name"], "CamShowRecordings")
-
-        # Fallback direct anchor extraction without <article> wrapper
-        mock_mod_list = """
-        <html>
-        <body>
-            <main>
-                <li><a href="/2026/11/26/stripchat-virgin_pika-18-57-20" title="Stripchat Virgin Pika">Stripchat Virgin Pika</a></li>
-            </main>
-        </body>
-        </html>
-        """
-        with patch("engines.camshowrecordings._fetch_soup", return_value=BeautifulSoup(mock_mod_list, "html.parser")):
-            fallback_vids = get_livecam_model_videos(mod_url, limit=5)
-            self.assertEqual(len(fallback_vids), 1)
-            self.assertEqual(fallback_vids[0]["video_url"], vid_url)
-
-        # Anti-bot / HTTP 403 block raises descriptive error on initial fetch
-        with patch("engines.camshowrecordings._fetch_soup", side_effect=RuntimeError("403 Forbidden")):
-            with self.assertRaises(RuntimeError):
-                get_livecam_model_videos(mod_url, limit=5)
+    def test_invision_get_forum_topics_handles_fetch_failure(self):
+        """Verify get_forum_topics returns empty list cleanly without UnboundLocalError when page 1 fails."""
+        from engines.invision import get_forum_topics
+        with patch("engines.invision._fetch_soup", side_effect=RuntimeError("Read timed out")):
+            topics = get_forum_topics("https://dropmms.com/forum/2-general/", limit=5)
+            self.assertEqual(topics, [])
 
 
 if __name__ == "__main__":

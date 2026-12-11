@@ -59,7 +59,6 @@ from engines.thotchicks import is_thotchicks_url
 from engines.mmsdesi import is_mmsdesi_url
 from engines.wordpress import is_wp_url
 from engines.ripcams import is_ripcams_url, get_ripcams_video_details
-from engines.camshowrecordings import is_camshowrecordings_url, get_camshowrecordings_video_details
 
 logger = logging.getLogger(__name__)
 
@@ -125,9 +124,6 @@ async def _extract_and_send_search_item(bot, chat_id: int, user_id, plat: str, t
         elif is_ripcams_url(url):
             extractor_by_plat = ("get_ripcams_video_details", get_ripcams_video_details)
             use_livecam_card = True
-        elif is_camshowrecordings_url(url):
-            extractor_by_plat = ("get_camshowrecordings_video_details", get_camshowrecordings_video_details)
-            use_livecam_card = True
         elif is_mmsvibex_photo_url(url):
             extractor_by_plat = ("get_mmsvibex_photo_details", get_mmsvibex_photo_details)
         elif "mmsvibex" in url.lower():
@@ -148,9 +144,6 @@ async def _extract_and_send_search_item(bot, chat_id: int, user_id, plat: str, t
         extractor_by_plat = ("get_mmsdesi_video_details", get_mmsdesi_video_details)
     elif plat in ("rip", "ripcams"):
         extractor_by_plat = ("get_ripcams_video_details", get_ripcams_video_details)
-        use_livecam_card = True
-    elif plat in ("csr", "camshowrecordings"):
-        extractor_by_plat = ("get_camshowrecordings_video_details", get_camshowrecordings_video_details)
         use_livecam_card = True
     elif plat.startswith("wp_") or plat == "wplock":
         extractor_by_plat = ("get_wp_post_details", get_wp_post_details)
