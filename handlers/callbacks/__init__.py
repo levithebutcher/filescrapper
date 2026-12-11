@@ -126,15 +126,10 @@ async def _handle_livecam_model_callback(data: str, update: Update, context: Con
         )
         return True
 
-    if data.startswith("sp_run:") or data.startswith("sp_mtoday:") or data.startswith("sp_mall:"):
-        if data.startswith("sp_run:"):
-            _, sid_str, mode = data.split(":")
-            only_today = (mode == "today")
-            req_limit = 10 if mode == "10" else (25 if mode == "25" else 50)
-        else:
-            prefix, sid_str = data.split(":")
-            only_today = (prefix == "sp_mtoday")
-            req_limit = None
+    if data.startswith("sp_run:"):
+        _, sid_str, mode = data.split(":")
+        only_today = (mode == "today")
+        req_limit = 10 if mode == "10" else (25 if mode == "25" else 50)
         url = db.get_url_from_short_id(int(sid_str)) if sid_str.isdigit() else sid_str
         if not url:
             await query.edit_message_text("⚠️ Model link expired. Please search again.")

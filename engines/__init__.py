@@ -22,7 +22,6 @@ from engines.base import (
     filter_links_by_preference,
     extract_tags_and_quality,
     UniversalSort,
-    SORT_DISPLAY_NAMES,
     UniversalDateResolver,
     parse_relative_to_ist,
     parse_to_ist,

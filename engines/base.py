@@ -534,15 +534,6 @@ class UniversalSort(str, Enum):
     LONGEST = "longest"
 
 
-SORT_DISPLAY_NAMES = {
-    UniversalSort.NEWEST: "🆕 Newest",
-    UniversalSort.MOST_VIEWED: "🔥 Most Viewed",
-    UniversalSort.POPULAR: "❤️ Popular",
-    UniversalSort.OLDEST: "⏳ Oldest",
-    UniversalSort.LONGEST: "⏱️ Longest",
-}
-
-
 def parse_relative_to_ist(text: str | None) -> datetime | None:
     """Parse relative time phrases like '2 hours ago', 'Yesterday at 9:30 PM', '15 mins ago' into IST datetime."""
     if not text:

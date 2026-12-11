@@ -32,30 +32,23 @@ from config import (
     BOT_TOKEN,
 )
 
-# --- Re-export all handlers for seamless modular routing & 100% test compatibility ---
+# --- Re-export handlers used by runtime routing and unit test patches ---
 from handlers import (
     get_search_mode,
     set_search_mode,
-    ACTIVE_SEARCH_MODE,
     start_scrape_for_chat,
     end_scrape_for_chat,
     cancel_scrape_for_chat,
     is_scrape_cancelled,
-    is_chat_busy,
     cancellable_sleep,
-    cancelled_chats,
-    active_scrapes,
     start_command,
     help_command,
     stop_command,
-    cancel_command,
     search_command,
     searchmode_command,
-    mode_command,
     sethost_command,
     setlink_command,
     channels_command,
-    cleanup_ephemeral_progress,
     today_command,
     latest_command,
     domains_command,
@@ -65,7 +58,6 @@ from handlers import (
     scrape_command,
     send_post_card,
     send_livecam_card,
-    send_resurfaced_active_listing,
     process_livecam_scrape,
     run_livecam_model_scrape,
     run_forum_category_scrape,
@@ -73,11 +65,6 @@ from handlers import (
     run_wp_listing_scrape,
     process_topic_scrape,
     execute_platform_search,
-    normalize_title,
-    parse_duration_seconds,
-    is_duplicate_video,
-    deduplicate_and_merge_results,
-    execute_global_search,
     handle_raw_url,
     handle_message,
     callback_query_handler,
@@ -87,52 +74,13 @@ from handlers import (
 from ui import (
     format_post_card,
     group_links_by_host,
-    format_search_results_page,
-    format_clean_search_results_page,
-    format_listing_menu_card,
-    format_category_options_card,
-    format_category_completion_card,
-    format_search_completion_card,
-    format_clean_category_posts_page,
-    format_category_browse_completion_card,
-    parse_search_selection,
 )
 
-# Re-export keyboard builders and controls imported directly by existing test suites
+# Re-export keyboard builders imported directly by existing test suites
 from keyboards import (
     build_card_keyboard,
-    build_stop_keyboard,
     get_navigation_keyboard,
     get_host_settings_keyboard,
-    get_link_mode_keyboard,
-    build_main_menu_keyboard,
-    build_search_platform_keyboard,
-    build_search_execute_platform_keyboard,
-    build_search_results_keyboard,
-    build_search_results_clean_keyboard,
-    build_mmsvibex_mode_keyboard,
-    build_mmsvibex_hub_keyboard,
-    build_mmsvibex_options_keyboard,
-    build_models_keyboard,
-    build_livecam_models_keyboard,
-    build_slice_selection_keyboard,
-    build_category_options_keyboard,
-    build_forum_options_keyboard,
-    build_forum_sort_keyboard,
-    build_model_options_keyboard,
-    build_model_sort_keyboard,
-    build_wp_site_hub_keyboard,
-    build_wp_categories_keyboard,
-    build_leakedzone_hub_keyboard,
-    build_xvideo_hub_keyboard,
-    build_hornysapiens_hub_keyboard,
-    build_thotchicks_hub_keyboard,
-    build_mmsdesi_hub_keyboard,
-    build_mmsmaza_hub_keyboard,
-    build_channel_management_keyboard,
-    build_back_cancel_row,
-    build_back_cancel_keyboard,
-    build_standard_hub_keyboard,
 )
 
 # Re-export scraper functions patched directly on `bot` by unit test suites
@@ -160,7 +108,6 @@ from scraper import (
     get_thotchicks_listing_items,
     get_mmsdesi_video_details,
     get_mmsdesi_category_videos,
-    download_image_bytes,
 )
 
 import db

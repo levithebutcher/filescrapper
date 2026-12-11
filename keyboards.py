@@ -426,44 +426,6 @@ def build_wp_categories_keyboard(
     return InlineKeyboardMarkup(buttons)
 
 
-def build_search_results_keyboard(
-    items: list[dict],
-    page: int,
-    total_pages: int,
-    platform: str,
-    query: str,
-) -> InlineKeyboardMarkup:
-    """Build item buttons, pagination controls, and navigation for search results."""
-    buttons = []
-
-    # 1. Item action buttons (sc_{short_id})
-    for idx, itm in enumerate(items, start=1):
-        url = itm.get("url") or itm.get("post_url") or itm.get("video_url")
-        if url:
-            sid = db.get_or_create_short_id(url)
-            t = itm.get("title") or itm.get("model_name") or f"Item #{idx}"
-            if len(t) > 30:
-                t = t[:27] + "..."
-            buttons.append([InlineKeyboardButton(f"🎬 #{idx} {t}", callback_data=f"sc_{sid}")])
-
-    # 2. Pagination row
-    if total_pages > 1:
-        pag_row = []
-        if page > 1:
-            pag_row.append(InlineKeyboardButton("⬅️ Prev", callback_data=f"sp_p:{platform}:{query}:{page - 1}"))
-        pag_row.append(InlineKeyboardButton(f"📄 {page}/{total_pages}", callback_data="sp_noop"))
-        if page < total_pages:
-            pag_row.append(InlineKeyboardButton("Next ➡️", callback_data=f"sp_p:{platform}:{query}:{page + 1}"))
-        buttons.append(pag_row)
-
-    # 3. Platform switch row
-    buttons.append([
-        InlineKeyboardButton("🔍 Change Platform", callback_data="cb_search"),
-        InlineKeyboardButton("🏛️ Main Menu", callback_data="cb_main_menu"),
-    ])
-    return InlineKeyboardMarkup(buttons)
-
-
 # --- Slicing & Mode Selection Keyboards ---
 
 def build_mmsvibex_mode_keyboard(short_id: str) -> InlineKeyboardMarkup:
@@ -476,21 +438,6 @@ def build_mmsvibex_mode_keyboard(short_id: str) -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton("❌ Cancel", callback_data="sp_cancel"),
         ]
-    ])
-
-
-def build_slice_selection_keyboard(
-    short_id: str,
-    counts: list[int] = None,
-    prefix: str = "sp_vrun",
-    back_callback: str = "cb_search",
-) -> InlineKeyboardMarkup:
-    """Range selection keyboard strictly with only Back and Cancel buttons (no slice buttons)."""
-    return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton("🔙 Back", callback_data=back_callback),
-            InlineKeyboardButton("❌ Cancel", callback_data="sp_cancel"),
-        ],
     ])
 
 
@@ -608,33 +555,6 @@ def build_search_results_clean_keyboard(
         InlineKeyboardButton("❌ Cancel", callback_data=cancel_callback),
     ])
     return InlineKeyboardMarkup(buttons)
-
-
-def build_forum_options_keyboard(short_id: str, back_callback: str = "cb_search") -> InlineKeyboardMarkup:
-    """Options for forum categories with Back and Cancel."""
-    return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton("📅 Today Only", callback_data=f"sp_ftoday:{short_id}"),
-        ],
-        [
-            InlineKeyboardButton("🔙 Back", callback_data=back_callback),
-            InlineKeyboardButton("❌ Cancel", callback_data="sp_cancel"),
-        ]
-    ])
-
-
-def build_model_options_keyboard(short_id: str, back_callback: str = "cb_search") -> InlineKeyboardMarkup:
-    """Options for LiveCam model pages with Back and Cancel."""
-    return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton("📅 Today Only", callback_data=f"sp_mtoday:{short_id}"),
-            InlineKeyboardButton("🌐 All Videos", callback_data=f"sp_mall:{short_id}"),
-        ],
-        [
-            InlineKeyboardButton("🔙 Back", callback_data=back_callback),
-            InlineKeyboardButton("❌ Cancel", callback_data="sp_cancel"),
-        ]
-    ])
 
 
 def build_category_options_keyboard(short_id: int | str, sort_val: str = "start_date") -> InlineKeyboardMarkup:

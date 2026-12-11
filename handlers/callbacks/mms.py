@@ -383,17 +383,6 @@ async def handle_mms_callback(data: str, update, context: ContextTypes.DEFAULT_T
         )
         return True
 
-    if data.startswith("sp_vrun:"):
-        _, sid_str, lim_str = data.split(":")
-        sid, lim = int(sid_str), int(lim_str)
-        vurl = context.user_data.get(f"vibex_url_{sid}") or d.get_url_from_short_id(sid) or "https://mmsvibex.life/?filter=latest"
-        context.user_data.pop("awaiting_vibex_range", None)
-        await get_target_func("run_mmsvibex_listing_scrape", run_mmsvibex_listing_scrape)(
-            bot=context.bot, chat_id=query.message.chat_id, target_url=vurl,
-            start_idx=1, end_idx=lim, status_msg=query.message, user_id=query.from_user.id,
-        )
-        return True
-
     if data.startswith("sp_wpsite:"):
         _, site_key = data.split(":")
         site_name, _ = WP_SITE_INFO.get(site_key, ("Omaal63", "https://omaal63.net/"))
@@ -671,11 +660,8 @@ async def handle_mms_callback(data: str, update, context: ContextTypes.DEFAULT_T
         )
         return True
 
-    if data.startswith("sp_crun:") or data.startswith("sp_ftoday:"):
-        if data.startswith("sp_ftoday:"):
-            sid_str, mode = data.split(":")[1], "today"
-        else:
-            _, sid_str, mode = data.split(":")
+    if data.startswith("sp_crun:"):
+        _, sid_str, mode = data.split(":")
         url = d.get_url_from_short_id(int(sid_str)) if sid_str.isdigit() else sid_str
         if not url:
             await query.edit_message_text("<blockquote>⚠️ Forum category link expired. Please search again.</blockquote>", parse_mode=ParseMode.HTML)

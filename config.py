@@ -8,7 +8,6 @@ load_dotenv()
 # Bot Information
 BOT_NAME = "FileScrapper Bot"
 BOT_VERSION = "2.0.0"
-REPO_URL = "https://github.com/levithebutcher/filescrapper"
 
 # Telegram Bot Token (from @BotFather)
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()

@@ -334,44 +334,6 @@ def format_post_card(details: dict, user_pref: str = "streamtape") -> str:
     return "\n".join(caption_lines)
 
 
-def format_search_results_page(
-    items: list[dict],
-    page: int,
-    total_pages: int,
-    total_count: int,
-    platform_label: str,
-    query: str,
-) -> str:
-    """Format paginated search results listing text with header blockquote and sleek numbered entries."""
-    q_esc = html.escape(query)
-    plat_esc = html.escape(platform_label)
-    header = (
-        "<blockquote>"
-        f"🔍 <b>Results:</b> <code>{q_esc}</code>\n"
-        f"🏛️ <b>Platform:</b> {plat_esc}  •  <b>{total_count}</b> found  •  Page <b>{page}/{total_pages}</b>"
-        "</blockquote>\n"
-    )
-
-    if not items:
-        return header + "<i>No matches found on this page.</i>"
-
-    lines = [header]
-    for idx, itm in enumerate(items, start=1):
-        t_esc = html.escape(itm.get("title") or itm.get("model_name") or "Video")
-        meta_info = []
-        if itm.get("date_ist") or itm.get("date"):
-            meta_info.append(str(itm.get("date_ist") or itm.get("date")))
-        if itm.get("duration"):
-            meta_info.append(str(itm.get("duration")))
-
-        line = f"<b>{idx}.</b> {t_esc}"
-        if meta_info:
-            line += f"  <i>( {' • '.join(meta_info)} )</i>"
-        lines.append(line)
-
-    return "\n".join(lines)
-
-
 def format_listing_menu_card(
     title: str,
     total_items: int = 0,

@@ -5,17 +5,15 @@ Supports CamShowRecordings (camshowrecordings.com) webcam recordings, model arch
 """
 
 import re
-import html
 import logging
-from datetime import datetime, timezone, timedelta
-from urllib.parse import urljoin, quote, quote_plus
+from datetime import datetime, timezone
+from urllib.parse import urljoin, quote_plus
 
 from bs4 import BeautifulSoup
 
 from engines.base import (
     BaseEngine,
     UniversalSort,
-    IST_TZ,
     _fetch_soup,
     _extract_streaming_links_from_html,
     parse_to_ist,
