@@ -1670,6 +1670,36 @@ class TestBot(unittest.IsolatedAsyncioTestCase):
         # Verify Previous button is present on page 2!
         self.assertIn("⬅️ Previous", btn_texts_pg2)
 
+    def test_start_health_server(self):
+        """Verify start_health_server starts when PORT is set and responds 200 to GET and HEAD /health."""
+        import http.client
+        from bot import start_health_server
+
+        with patch.dict("os.environ", {"PORT": ""}, clear=False):
+            self.assertIsNone(start_health_server())
+
+        with patch.dict("os.environ", {"PORT": "0"}, clear=False):
+            server = start_health_server()
+            self.assertIsNotNone(server)
+            try:
+                bound_port = server.server_address[1]
+                conn = http.client.HTTPConnection("127.0.0.1", bound_port, timeout=5)
+                try:
+                    conn.request("GET", "/health")
+                    resp = conn.getresponse()
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.read(), b"OK")
+
+                    conn.request("HEAD", "/health")
+                    head_resp = conn.getresponse()
+                    self.assertEqual(head_resp.status, 200)
+                    head_resp.read()
+                finally:
+                    conn.close()
+            finally:
+                server.shutdown()
+                server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

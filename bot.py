@@ -5,6 +5,7 @@ Universal Telegram Streaming & Scraper Orchestrator.
 Modularized architecture: Handlers, Scrapers, Delivery, Keyboards, UI, and DB.
 """
 
+import os
 import sys
 import logging
 import asyncio
@@ -284,12 +285,12 @@ def start_health_server():
     """Start a lightweight HTTP health-check server when PORT is set (e.g. on Render)."""
     port_str = os.getenv("PORT", "").strip()
     if not port_str:
-        return
+        return None
     try:
         port = int(port_str)
     except ValueError:
         logger.warning(f"Invalid PORT value: {port_str!r}; skipping health server.")
-        return
+        return None
 
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     import threading
@@ -301,6 +302,11 @@ def start_health_server():
             self.end_headers()
             self.wfile.write(b"OK")
 
+        def do_HEAD(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+
         def log_message(self, format, *args):
             return
 
@@ -308,6 +314,7 @@ def start_health_server():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     logger.info(f"🌐 Health-check server listening on 0.0.0.0:{port}")
+    return server
 
 
 if __name__ == "__main__":
