@@ -135,10 +135,11 @@ class TestRssPollerAndTopicRouting(unittest.IsolatedAsyncioTestCase):
         import db
         from handlers.rss_poller import SiteFeedConfig, poll_site_feed
 
+        fresh_iso = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
         items_cycle1 = [
-            {"title": "Newest Post", "url": "https://mmstown.com/topic/30-new/"},
-            {"title": "Older Post 2", "url": "https://mmstown.com/topic/29-old/"},
-            {"title": "Older Post 1", "url": "https://mmstown.com/topic/28-old/"},
+            {"title": "Newest Post", "url": "https://mmstown.com/topic/30-new/", "date": fresh_iso},
+            {"title": "Older Post 2", "url": "https://mmstown.com/topic/29-old/", "date": fresh_iso},
+            {"title": "Older Post 1", "url": "https://mmstown.com/topic/28-old/", "date": fresh_iso},
         ]
 
         bot = MagicMock()
@@ -148,7 +149,7 @@ class TestRssPollerAndTopicRouting(unittest.IsolatedAsyncioTestCase):
             site_key="mmstown",
             topic_name="MMSTown",
             fetch_latest=lambda: items_cycle1,
-            fetch_details=lambda u: {"title": f"Details {u}", "post_url": u, "site": "mmstown"},
+            fetch_details=lambda u: {"title": f"Details {u}", "post_url": u, "site": "mmstown", "date": fresh_iso},
         )
 
         with patch.dict("handlers.rss_poller._KNOWN_GROUP_TOPICS", {}, clear=True), \
@@ -174,8 +175,8 @@ class TestRssPollerAndTopicRouting(unittest.IsolatedAsyncioTestCase):
             feed2 = SiteFeedConfig(
                 site_key="mmstown",
                 topic_name="MMSTown",
-                fetch_latest=lambda: [{"title": "Brand New", "url": "https://mmstown.com/topic/31-fresh/"}] + items_cycle1,
-                fetch_details=lambda u: {"title": "Brand New", "post_url": u, "site": "mmstown"},
+                fetch_latest=lambda: [{"title": "Brand New", "url": "https://mmstown.com/topic/31-fresh/", "date": fresh_iso}] + items_cycle1,
+                fetch_details=lambda u: {"title": "Brand New", "post_url": u, "site": "mmstown", "date": fresh_iso},
             )
             changed3 = await poll_site_feed(bot, -1005985055443, feed2)
             self.assertTrue(changed3)
@@ -193,11 +194,12 @@ class TestRssPollerAndTopicRouting(unittest.IsolatedAsyncioTestCase):
         bot = MagicMock()
         bot.create_forum_topic = AsyncMock(return_value=MagicMock(message_thread_id=88))
 
+        fresh_iso = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
         feed = SiteFeedConfig(
             site_key="mmsvibex",
             topic_name="MmsVibeX",
-            fetch_latest=lambda: [{"title": "Fresh Clip", "url": "https://mmsvibex.life/fresh/"}],
-            fetch_details=lambda u: {"title": "Fresh Clip", "post_url": u, "site": "mmsvibex"},
+            fetch_latest=lambda: [{"title": "Fresh Clip", "url": "https://mmsvibex.life/fresh/", "date": fresh_iso}],
+            fetch_details=lambda u: {"title": "Fresh Clip", "post_url": u, "site": "mmsvibex", "date": fresh_iso},
         )
 
         with patch("handlers.rss_poller.send_post_card", new_callable=AsyncMock) as mock_send, \
@@ -257,12 +259,13 @@ class TestRssPollerAndTopicRouting(unittest.IsolatedAsyncioTestCase):
         db.set_site_topic("livecamrips", -1005985055443, "LiveCamRips", 17)
         db.mark_post_seen("https://livecamrips.to/video/100", "Old Cam", site_key="livecamrips")
 
+        fresh_iso = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
         bot = MagicMock()
         feed = SiteFeedConfig(
             site_key="livecamrips",
             topic_name="LiveCamRips",
-            fetch_latest=lambda: [{"title": "CamModel", "url": "https://livecamrips.to/video/200"}],
-            fetch_details=lambda u: {"title": "CamModel", "video_url": u, "site": "livecam"},
+            fetch_latest=lambda: [{"title": "CamModel", "url": "https://livecamrips.to/video/200", "raw_date": fresh_iso}],
+            fetch_details=lambda u: {"title": "CamModel", "video_url": u, "site": "livecam", "raw_date": fresh_iso},
             use_livecam_card=True,
         )
 
@@ -302,11 +305,13 @@ class TestRssPollerAndTopicRouting(unittest.IsolatedAsyncioTestCase):
         bot.create_forum_topic = AsyncMock(return_value=MagicMock(message_thread_id=88))
         fetched_urls = []
 
+        fresh_iso = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+
         def _fetch_model(src_url: str):
             fetched_urls.append(src_url)
             return [
-                {"title": "Latest Clip", "url": f"{src_url.rstrip('/')}/vid-2"},
-                {"title": "Older Clip", "url": f"{src_url.rstrip('/')}/vid-1"},
+                {"title": "Latest Clip", "url": f"{src_url.rstrip('/')}/vid-2", "date": fresh_iso},
+                {"title": "Older Clip", "url": f"{src_url.rstrip('/')}/vid-1", "date": fresh_iso},
             ]
 
         feed = SiteFeedConfig(
@@ -314,7 +319,7 @@ class TestRssPollerAndTopicRouting(unittest.IsolatedAsyncioTestCase):
             topic_name="LeakedZone",
             feed_mode="watchlist_only",
             fetch_url_items=_fetch_model,
-            fetch_details=lambda u: {"title": "Clip", "post_url": u, "site": "leakedzone"},
+            fetch_details=lambda u: {"title": "Clip", "post_url": u, "site": "leakedzone", "date": fresh_iso},
         )
 
         # Empty watchlist -> must NOT poll or send
@@ -510,6 +515,75 @@ class TestRssPollerAndTopicRouting(unittest.IsolatedAsyncioTestCase):
             hs_rows = db.get_feed_sources("hornysapiens")
             self.assertEqual(len(hs_rows), 1)
             self.assertEqual(hs_rows[0]["source_url"], hs_url)
+
+    async def test_one_hour_freshness_filter_and_rolling_deploy_cooldown(self):
+        import time
+        import db
+        from handlers.rss_poller import SiteFeedConfig, poll_site_feed, poll_forum_feeds
+
+        fresh_iso = (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat()
+        stale_iso = (datetime.now(timezone.utc) - timedelta(minutes=180)).isoformat()
+
+        # 1. Listing items > 60m old must NEVER call fetch_details or send
+        detail_calls = []
+        feed = SiteFeedConfig(
+            site_key="xvideo",
+            topic_name="X-Video Tube",
+            fetch_latest=lambda: [
+                {"title": "Fresh Video", "url": "https://x-video.tube/video/101/fresh/"},
+                {"title": "Very Old Video", "url": "https://x-video.tube/video/99/old/", "date": stale_iso},
+            ],
+            fetch_details=lambda u: detail_calls.append(u) or (
+                {"title": "Fresh Video", "post_url": u, "site": "xvideo", "date": fresh_iso}
+                if "fresh" in u
+                else {"title": "Old", "post_url": u, "site": "xvideo", "date": stale_iso}
+            ),
+        )
+        bot = MagicMock()
+        with patch("handlers.rss_poller.send_post_card", new_callable=AsyncMock) as mock_send, \
+             patch("handlers.rss_poller.asyncio.sleep", new_callable=AsyncMock):
+            await poll_site_feed(bot, -1005985055443, feed)
+            self.assertEqual(detail_calls, ["https://x-video.tube/video/101/fresh/"])
+            mock_send.assert_awaited_once()
+            self.assertTrue(db.is_post_seen("https://x-video.tube/video/99/old"))  # trailing slash hash invariance!
+
+        # 2. Stale item on detail page (where listing had no date) is skipped & marked seen
+        detail_calls.clear()
+        feed_detail_stale = SiteFeedConfig(
+            site_key="thotchicks",
+            topic_name="ThotChicks",
+            fetch_latest=lambda: [{"title": "Archived Clip", "url": "https://thotchicks.com/archived-clip/"}],
+            fetch_details=lambda u: {"title": "Archived Clip", "post_url": u, "site": "thotchicks", "date": stale_iso},
+        )
+        with patch("handlers.rss_poller.send_post_card", new_callable=AsyncMock) as mock_send:
+            await poll_site_feed(bot, -1005985055443, feed_detail_stale)
+            mock_send.assert_not_called()
+            self.assertTrue(db.is_post_seen("https://thotchicks.com/archived-clip/"))
+
+        # 3. Timeless cold start seeds silently (0 spam), then Cycle 2 sends newly appearing timeless post
+        cycle_items = [{"title": "Old Timeless", "url": "https://mmsvibex.life/timeless-1/"}]
+        feed_timeless = SiteFeedConfig(
+            site_key="mmsvibex",
+            topic_name="MmsVibeX",
+            fetch_latest=lambda: cycle_items,
+            fetch_details=lambda u: {"title": "Timeless", "post_url": u, "site": "mmsvibex", "date": None},
+        )
+        with patch("handlers.rss_poller.send_post_card", new_callable=AsyncMock) as mock_send, \
+             patch("handlers.rss_poller.asyncio.sleep", new_callable=AsyncMock):
+            await poll_site_feed(bot, -1005985055443, feed_timeless)
+            mock_send.assert_not_called()
+            self.assertTrue(db.is_post_seen("https://mmsvibex.life/timeless-1/"))
+
+            cycle_items.insert(0, {"title": "Brand New Timeless", "url": "https://mmsvibex.life/timeless-2/"})
+            await poll_site_feed(bot, -1005985055443, feed_timeless)
+            mock_send.assert_awaited_once()
+
+        # 4. Rolling deploy cooldown prevents immediate re-poll if last_poll was recent
+        db.set_setting("last_poll_-1005985055443", str(int(time.time()) - 120))
+        with patch("handlers.rss_poller.poll_site_feed", new_callable=AsyncMock) as mock_poll_site:
+            ran = await poll_forum_feeds(bot, -1005985055443)
+            self.assertFalse(ran)
+            mock_poll_site.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -486,9 +486,15 @@ def _try_cf_fetch(
                                         return retry_resp
                             except Exception as warm_err:
                                 logger.debug(f"Session warming error for {origin}: {warm_err}")
-                logger.debug(f"curl_cffi ({browser}, proxy={use_proxy}) returned status {resp.status_code} for {url}")
+                if use_proxy:
+                    logger.warning(f"Proxy CF fetch ({browser}) returned HTTP {resp.status_code} for {url}")
+                else:
+                    logger.debug(f"curl_cffi ({browser}, proxy={use_proxy}) returned status {resp.status_code} for {url}")
             except Exception as e:
-                logger.debug(f"curl_cffi ({browser}, proxy={use_proxy}) note for {url}: {e}")
+                if use_proxy:
+                    logger.warning(f"Proxy CF fetch ({browser}) error for {url}: {type(e).__name__}: {e}")
+                else:
+                    logger.debug(f"curl_cffi ({browser}, proxy={use_proxy}) note for {url}: {e}")
 
     if HAS_CLOUDSCRAPER and (not use_proxy or last_resp is None):
         try:
@@ -505,7 +511,10 @@ def _try_cf_fetch(
             if last_resp is None:
                 last_resp = resp
         except Exception as e:
-            logger.debug(f"cloudscraper fetch note (proxy={use_proxy}) for {url}: {e}")
+            if use_proxy:
+                logger.warning(f"Proxy cloudscraper fetch error for {url}: {type(e).__name__}: {e}")
+            else:
+                logger.debug(f"cloudscraper fetch note (proxy={use_proxy}) for {url}: {e}")
     return last_resp
 
 

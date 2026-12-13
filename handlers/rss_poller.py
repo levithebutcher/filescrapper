@@ -6,10 +6,13 @@ routes each site to its dedicated Forum Topic, guards against initial floods,
 and backs up topics, seen URLs, and watchlist sources to a pinned message.
 """
 
+import re
 import json
+import time
 import logging
 import asyncio
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Callable
 from urllib.parse import urlparse
 
@@ -19,12 +22,15 @@ import db
 from config import (
     BASE_URL,
     FORUM_GROUP_ID,
+    FEED_CHECK_INTERVAL,
     FEED_ENABLED_SITES,
     FEED_INITIAL_POSTS,
     FEED_MAX_NEW_PER_SITE,
+    FEED_MAX_POST_AGE_MINUTES,
     FEED_WATCHLIST,
     POST_SEND_DELAY,
 )
+from engines.base import IST_TZ, parse_to_ist
 from handlers.delivery import send_post_card, send_livecam_card
 from engines.invision import (
     get_forum_topics,
@@ -293,8 +299,8 @@ def get_active_site_feeds() -> list[SiteFeedConfig]:
     return [SITE_FEED_REGISTRY[k] for k in FEED_ENABLED_SITES if k in SITE_FEED_REGISTRY]
 
 
-def _serialize_state_payload(group_id: int, max_urls_per_site: int = 5) -> str:
-    """Serialize topic mappings, watched sources, and recent seen URLs under 4096 chars."""
+def _serialize_state_payload(group_id: int, max_hashes_per_site: int = 15) -> str:
+    """Serialize topic IDs, watchlist sources, last_poll, and compact URL hashes under 4096 chars."""
     topics_map = {
         sk: int(info["thread_id"])
         for sk, info in db.get_all_site_topics(group_id).items()
@@ -308,23 +314,33 @@ def _serialize_state_payload(group_id: int, max_urls_per_site: int = 5) -> str:
         }
         for row in db.get_feed_sources()
     ]
-    seen_map = db.get_recent_seen_urls_by_site(limit_per_site=max_urls_per_site)
+    hashes_map = db.get_recent_seen_hashes_by_site(limit_per_site=max_hashes_per_site)
+    last_poll_raw = db.get_setting(f"last_poll_{group_id}")
+    last_poll = int(last_poll_raw) if (last_poll_raw and last_poll_raw.isdigit()) else int(time.time())
 
-    for cap in (max_urls_per_site, 3, 2, 1, 0):
-        trimmed_seen = {k: v[:cap] for k, v in seen_map.items() if cap > 0 and v}
+    for cap in (max_hashes_per_site, 10, 6, 3, 1, 0):
+        trimmed_hashes = {k: v[:cap] for k, v in hashes_map.items() if cap > 0 and v}
         payload = {
-            "v": 1,
+            "v": 2,
             "group_id": group_id,
+            "last_poll": last_poll,
             "topics": topics_map,
             "sources": sources_list,
-            "seen": trimmed_seen,
+            "seen_h": trimmed_hashes,
         }
         encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=True)
         body = f"{_STATE_MARKER}\n<code>{encoded}</code>"
         if len(body) <= 3900:
             return body
 
-    payload = {"v": 1, "group_id": group_id, "topics": topics_map, "sources": sources_list[:20], "seen": {}}
+    payload = {
+        "v": 2,
+        "group_id": group_id,
+        "last_poll": last_poll,
+        "topics": topics_map,
+        "sources": sources_list[:20],
+        "seen_h": {},
+    }
     encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=True)
     return f"{_STATE_MARKER}\n<code>{encoded}</code>"
 
@@ -349,7 +365,7 @@ def _parse_state_payload(text: str | None, expected_group_id: int) -> dict | Non
 
 
 async def restore_state_from_pinned(bot, group_id: int) -> bool:
-    """Recover topic IDs, watchlist sources, and recent seen URLs from the pinned state message."""
+    """Recover topic IDs, watchlist sources, last_poll, and seen hashes from pinned state."""
     known = _KNOWN_GROUP_TOPICS.get(group_id, {})
     for sk, tid in known.items():
         if not db.get_site_topic(sk, group_id):
@@ -369,6 +385,8 @@ async def restore_state_from_pinned(bot, group_id: int) -> bool:
             return False
 
         db.set_setting(f"state_msg_{group_id}", str(pinned.message_id))
+        if isinstance(data.get("last_poll"), (int, float)) and data["last_poll"] > 0:
+            db.set_setting(f"last_poll_{group_id}", str(int(data["last_poll"])))
 
         for sk, tid in (data.get("topics") or {}).items():
             try:
@@ -379,16 +397,23 @@ async def restore_state_from_pinned(bot, group_id: int) -> bool:
 
         for src in (data.get("sources") or []):
             if isinstance(src, dict) and src.get("u") and src.get("s"):
+                detected = detect_feed_source_from_url(src["u"])
+                actual_sk = detected[0] if detected else src["s"]
                 db.add_feed_source(
-                    src["s"],
+                    actual_sk,
                     src["u"],
                     label=src.get("l", ""),
                     source_type=src.get("t", "model"),
                 )
 
+        # Backwards compatible URL list + compact hash restore
         for sk, urls in (data.get("seen") or {}).items():
             if isinstance(urls, list) and urls:
                 db.bulk_mark_posts_seen([(u, "") for u in urls if isinstance(u, str)], site_key=sk)
+
+        for sk, hashes in (data.get("seen_h") or {}).items():
+            if isinstance(hashes, list) and hashes:
+                db.bulk_mark_hashes_seen(hashes, site_key=sk)
 
         logger.info("♻️ Restored forum state for group %s from pinned message %s", group_id, pinned.message_id)
         return True
@@ -474,8 +499,48 @@ def _collect_items_for_url(feed: SiteFeedConfig, src_url: str | None = None) -> 
     return []
 
 
+def _evaluate_post_freshness(
+    raw_date: str | None,
+    now_ist: datetime,
+    max_age_minutes: int,
+    allow_timeless: bool = True,
+    is_listing_phase: bool = False,
+) -> tuple[bool, bool, str]:
+    """
+    Validate whether a post falls inside the strict max_age_minutes (e.g. 60m) freshness window.
+    Returns (is_fresh, is_definitely_old, reason).
+    """
+    raw = str(raw_date or "").strip()
+    low = raw.lower()
+    if not raw or low in ("recent", "recently", "today", "n/a") or low.startswith("discovered:"):
+        return (allow_timeless, False, "timeless")
+
+    # Date-only string (YYYY-MM-DD): check calendar day on listing phase, require detail timestamp if needed
+    if re.fullmatch(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}", raw):
+        dt_only = parse_to_ist(raw)
+        if not dt_only:
+            return (allow_timeless, False, "unparsed date-only")
+        if dt_only.date() < now_ist.date():
+            return (False, True, f"older date ({dt_only.date()})")
+        if is_listing_phase:
+            # Today's post: inspect detail page for exact HH:MM publication time
+            return (True, False, "today date-only (needs detail check)")
+        return (allow_timeless, False, "today date-only")
+
+    dt_ist = parse_to_ist(raw)
+    if not dt_ist:
+        return (allow_timeless, False, "unparsed")
+
+    age_mins = (now_ist - dt_ist).total_seconds() / 60.0
+    if age_mins <= max_age_minutes and age_mins >= -30:
+        return (True, False, f"{max(0, int(age_mins))}m ago")
+    if age_mins > max_age_minutes:
+        return (False, True, f"{int(age_mins)}m old > {max_age_minutes}m")
+    return (False, False, f"future timestamp ({int(age_mins)}m)")
+
+
 async def poll_site_feed(bot, group_id: int, feed: SiteFeedConfig) -> bool:
-    """Poll one site (global, watchlist models, or selected forums) and deliver new posts. Returns True on state change."""
+    """Poll one site (global, watchlist models, or selected forums), enforcing 1-hour freshness."""
     raw_sources = db.get_feed_sources(feed.site_key)
     sources = []
     for s in raw_sources:
@@ -500,10 +565,13 @@ async def poll_site_feed(bot, group_id: int, feed: SiteFeedConfig) -> bool:
         return False
 
     state_changed = False
-    to_deliver: list[dict] = []
-    seen_batch: set[str] = set()
+    now_ist = datetime.now(timezone.utc).astimezone(IST_TZ)
+    max_age_mins = max(1, FEED_MAX_POST_AGE_MINUTES)
     initial_cap = max(1, FEED_INITIAL_POSTS)
     max_per_cycle = max(1, FEED_MAX_NEW_PER_SITE)
+
+    candidates: list[dict] = []
+    seen_batch: set[str] = set()
 
     for src_url in poll_targets:
         try:
@@ -515,16 +583,6 @@ async def poll_site_feed(bot, group_id: int, feed: SiteFeedConfig) -> bool:
         if not items:
             continue
 
-        unseen = []
-        for it in items:
-            u = it.get("url")
-            if u and u not in seen_batch and not db.is_post_seen(u):
-                seen_batch.add(u)
-                unseen.append(it)
-
-        if not unseen:
-            continue
-
         already_seen_in_batch = any(
             it.get("url") and db.is_post_seen(it["url"])
             for it in items
@@ -532,27 +590,96 @@ async def poll_site_feed(bot, group_id: int, feed: SiteFeedConfig) -> bool:
         seed_key = f"seeded:{feed.site_key}:{src_url or 'default'}"
         is_source_seeded = bool(db.get_setting(seed_key)) or already_seen_in_batch
         if not is_source_seeded:
-            # First time polling this source URL: emit only latest FEED_INITIAL_POSTS and mark rest seen
-            selected = unseen[:initial_cap]
-            skipped = unseen[initial_cap:]
-            if skipped:
-                db.bulk_mark_posts_seen(
-                    [(it["url"], it.get("title", "")) for it in skipped],
-                    site_key=feed.site_key,
-                )
-                state_changed = True
             db.set_setting(seed_key, "1")
-        else:
-            if not db.get_setting(seed_key):
-                db.set_setting(seed_key, "1")
-            selected = unseen[:max_per_cycle]
+        elif not db.get_setting(seed_key):
+            db.set_setting(seed_key, "1")
 
-        to_deliver.extend(selected)
+        # Pre-filter using listing timestamp (skips old items WITHOUT fetching detail pages)
+        fresh_unseen: list[dict] = []
+        old_to_mark: list[tuple[str, str]] = []
+        consecutive_old = 0
 
-    if not to_deliver:
+        for it in items:
+            u = it.get("url")
+            if not u or u in seen_batch or db.is_post_seen(u):
+                continue
+            seen_batch.add(u)
+
+            list_ts = it.get("raw_date") or it.get("date")
+            if list_ts:
+                is_fresh, is_old, reason = _evaluate_post_freshness(
+                    list_ts,
+                    now_ist,
+                    max_age_mins,
+                    allow_timeless=is_source_seeded,
+                    is_listing_phase=True,
+                )
+                if not is_fresh:
+                    old_to_mark.append((u, it.get("title", "")))
+                    if is_old:
+                        consecutive_old += 1
+                        if consecutive_old >= 2:
+                            break
+                    continue
+                consecutive_old = 0
+
+            it_copy = dict(it)
+            it_copy["_is_source_seeded"] = is_source_seeded
+            fresh_unseen.append(it_copy)
+
+        if old_to_mark:
+            db.bulk_mark_posts_seen(old_to_mark, site_key=feed.site_key)
+            state_changed = True
+
+        if not fresh_unseen:
+            continue
+
+        cap_for_src = initial_cap if not is_source_seeded else max_per_cycle
+        selected = fresh_unseen[:cap_for_src]
+        skipped = fresh_unseen[cap_for_src:]
+        if skipped:
+            db.bulk_mark_posts_seen(
+                [(it["url"], it.get("title", "")) for it in skipped],
+                site_key=feed.site_key,
+            )
+            state_changed = True
+
+        candidates.extend(selected)
+
+    if not candidates:
         return state_changed
 
-    to_deliver = to_deliver[:max_per_cycle]
+    candidates = candidates[:max_per_cycle]
+    detail_fn = feed.fetch_details or get_post_details
+    deliver_fn = send_livecam_card if feed.use_livecam_card else send_post_card
+    verified_batch: list[tuple[dict, dict, str]] = []
+
+    # Verify exact publication timestamp on detail pages before creating/posting to topic
+    for it in candidates:
+        post_url = it["url"]
+        try:
+            details = await asyncio.to_thread(detail_fn, post_url)
+            if not details:
+                continue
+            detail_ts = details.get("raw_date") or details.get("date") or it.get("raw_date") or it.get("date")
+            is_fresh, _, reason = _evaluate_post_freshness(
+                detail_ts,
+                now_ist,
+                max_age_mins,
+                allow_timeless=bool(it.get("_is_source_seeded")),
+                is_listing_phase=False,
+            )
+            if not is_fresh:
+                logger.info("⏭️ Skipped older %s post (%s): %s", feed.site_key, reason, post_url)
+                db.mark_post_seen(post_url, details.get("title", it.get("title", "")), site_key=feed.site_key)
+                state_changed = True
+                continue
+            verified_batch.append((it, details, reason))
+        except Exception as err:
+            logger.warning(f"RSS detail fetch error ({feed.site_key} -> {post_url}): {err}")
+
+    if not verified_batch:
+        return state_changed
 
     try:
         thread_id, created_new = await ensure_site_topic(bot, group_id, feed)
@@ -562,16 +689,10 @@ async def poll_site_feed(bot, group_id: int, feed: SiteFeedConfig) -> bool:
         logger.warning(f"Could not ensure topic for {feed.site_key} in {group_id}: {e}")
         return state_changed
 
-    deliver_fn = send_livecam_card if feed.use_livecam_card else send_post_card
-    detail_fn = feed.fetch_details or get_post_details
-
-    # Deliver oldest-to-newest within the new batch
-    for it in reversed(to_deliver):
+    # Deliver oldest-to-newest within verified fresh batch
+    for it, details, age_reason in reversed(verified_batch):
         post_url = it["url"]
         try:
-            details = await asyncio.to_thread(detail_fn, post_url)
-            if not details:
-                continue
             try:
                 await deliver_fn(
                     bot,
@@ -593,6 +714,7 @@ async def poll_site_feed(bot, group_id: int, feed: SiteFeedConfig) -> bool:
                     )
                 else:
                     raise
+            logger.info("✅ Posted %s update (%s) to topic %s: %s", feed.site_key, age_reason, thread_id, post_url)
             db.mark_post_seen(post_url, details.get("title", it.get("title", "")), site_key=feed.site_key)
             state_changed = True
             await asyncio.sleep(POST_SEND_DELAY)
@@ -602,7 +724,7 @@ async def poll_site_feed(bot, group_id: int, feed: SiteFeedConfig) -> bool:
     return state_changed
 
 
-async def poll_forum_feeds(bot, group_id: int | None = None) -> bool:
+async def poll_forum_feeds(bot, group_id: int | None = None, ignore_cooldown: bool = False) -> bool:
     """Run one complete multi-site RSS polling pass into the target Forum Group."""
     target_group = group_id if group_id is not None else FORUM_GROUP_ID
     if not target_group:
@@ -616,6 +738,19 @@ async def poll_forum_feeds(bot, group_id: int | None = None) -> bool:
     ):
         await restore_state_from_pinned(bot, target_group)
 
+    if not ignore_cooldown:
+        last_poll_str = db.get_setting(f"last_poll_{target_group}")
+        last_poll = int(last_poll_str) if (last_poll_str and last_poll_str.isdigit()) else 0
+        min_gap = max(300, int(FEED_CHECK_INTERVAL * 0.85))
+        elapsed = time.time() - last_poll
+        if last_poll > 0 and elapsed < min_gap:
+            logger.info(
+                "⏳ Skipping immediate RSS poll (last poll %dm ago < %dm cooldown)",
+                int(elapsed // 60),
+                int(min_gap // 60),
+            )
+            return False
+
     any_changed = False
     for feed in get_active_site_feeds():
         try:
@@ -625,6 +760,7 @@ async def poll_forum_feeds(bot, group_id: int | None = None) -> bool:
         except Exception as e:
             logger.warning(f"RSS site cycle failed ({feed.site_key}): {e}")
 
+    db.set_setting(f"last_poll_{target_group}", str(int(time.time())))
     if any_changed:
         await sync_state_to_pinned(bot, target_group)
     return any_changed

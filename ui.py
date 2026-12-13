@@ -155,7 +155,7 @@ def format_post_card(details: dict, user_pref: str = "streamtape") -> str:
         return "\n".join(desi_lines)
 
     # --- 6. MMSMaza Card ---
-    if s_low == "mmsmaza" or "mmsmaza.im" in u_low:
+    if s_low == "mmsmaza" or "mmsmaza.im" in u_low or "mmsmaza.beauty" in u_low:
         t_esc = html.escape(details.get("title", "Untitled Video"))
         cat_esc = html.escape(details.get("category_name") or details.get("category") or "Indian Leaks")
         dur_esc = html.escape(str(details.get("duration") or "N/A"))

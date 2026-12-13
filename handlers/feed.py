@@ -448,7 +448,8 @@ async def auto_feed_loop(app: Application):
     2. Maintains legacy linked channel feeds (skipping FORUM_GROUP_ID to avoid duplicates).
     """
     logger.info("🚀 Background Auto-Feed Engine started (interval=%ss).", FEED_CHECK_INTERVAL)
-    await asyncio.sleep(10)
+    # Wait briefly so Render rolling deploys finish shutting down the old container before polling
+    await asyncio.sleep(30)
 
     while True:
         try:

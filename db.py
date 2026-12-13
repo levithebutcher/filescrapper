@@ -6,10 +6,12 @@ Uses Python's standard sqlite3 library (zero external dependencies).
 """
 
 import sqlite3
+import hashlib
 import logging
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +70,9 @@ def init_db():
         seen_cols = [r[1] for r in cursor.fetchall()]
         if "site_key" not in seen_cols:
             cursor.execute("ALTER TABLE seen_posts ADD COLUMN site_key TEXT DEFAULT ''")
+        if "url_hash" not in seen_cols:
+            cursor.execute("ALTER TABLE seen_posts ADD COLUMN url_hash TEXT DEFAULT ''")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_seen_posts_hash ON seen_posts(url_hash)")
 
         # 2b. Forum Topic Registry (maps site_key -> Telegram message_thread_id)
         cursor.execute(
@@ -199,27 +204,50 @@ def remove_channel(channel_id: int) -> bool:
 
 # --- Seen Posts Tracker ---
 
+def compute_url_hash(post_url: str) -> str:
+    """Compute canonical 10-char SHA-1 hash for a post URL (trailing-slash & host-case invariant)."""
+    clean = (post_url or "").strip().split("#")[0]
+    try:
+        parsed = urlparse(clean)
+        if parsed.scheme and parsed.netloc:
+            path = (parsed.path or "/").rstrip("/") or "/"
+            norm = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{path}"
+            if parsed.query:
+                norm += f"?{parsed.query}"
+        else:
+            norm = clean.rstrip("/")
+    except Exception:
+        norm = clean.rstrip("/")
+    return hashlib.sha1(norm.encode("utf-8", errors="ignore")).hexdigest()[:10]
+
+
 def is_post_seen(post_url: str) -> bool:
-    """Check if a post has already been posted to channels or forum topics."""
+    """Check if a post (by exact URL or canonical URL hash) has already been seen."""
+    u_hash = compute_url_hash(post_url)
     with get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("SELECT 1 FROM seen_posts WHERE post_url = ?", (post_url,))
+        cursor.execute(
+            "SELECT 1 FROM seen_posts WHERE post_url = ? OR (url_hash != '' AND url_hash = ?) LIMIT 1",
+            (post_url, u_hash),
+        )
         return cursor.fetchone() is not None
 
 
 def mark_post_seen(post_url: str, title: str = "", site_key: str = ""):
     """Record a post as posted to avoid duplicates."""
+    u_hash = compute_url_hash(post_url)
     try:
         with get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
                 """
-                INSERT INTO seen_posts (post_url, title, site_key, first_seen)
-                VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+                INSERT INTO seen_posts (post_url, title, site_key, url_hash, first_seen)
+                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
                 ON CONFLICT(post_url) DO UPDATE SET
-                    site_key = CASE WHEN excluded.site_key != '' THEN excluded.site_key ELSE seen_posts.site_key END
+                    site_key = CASE WHEN excluded.site_key != '' THEN excluded.site_key ELSE seen_posts.site_key END,
+                    url_hash = CASE WHEN excluded.url_hash != '' THEN excluded.url_hash ELSE seen_posts.url_hash END
                 """,
-                (post_url, title, site_key),
+                (post_url, title, site_key, u_hash),
             )
             conn.commit()
     except Exception as e:
@@ -235,14 +263,33 @@ def bulk_mark_posts_seen(items: list[tuple[str, str]], site_key: str = ""):
             cursor = conn.cursor()
             cursor.executemany(
                 """
-                INSERT OR IGNORE INTO seen_posts (post_url, title, site_key, first_seen)
-                VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+                INSERT OR IGNORE INTO seen_posts (post_url, title, site_key, url_hash, first_seen)
+                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
                 """,
-                [(url, title or "", site_key) for url, title in items if url],
+                [(url, title or "", site_key, compute_url_hash(url)) for url, title in items if url],
             )
             conn.commit()
     except Exception as e:
         logger.error(f"Error bulk-marking posts seen for {site_key}: {e}")
+
+
+def bulk_mark_hashes_seen(hashes: list[str], site_key: str = ""):
+    """Restore compact URL hashes from pinned backup state into seen_posts."""
+    if not hashes:
+        return
+    try:
+        with get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.executemany(
+                """
+                INSERT OR IGNORE INTO seen_posts (post_url, title, site_key, url_hash, first_seen)
+                VALUES (?, '', ?, ?, CURRENT_TIMESTAMP)
+                """,
+                [(f"hash://{h}", site_key, h) for h in hashes if isinstance(h, str) and h],
+            )
+            conn.commit()
+    except Exception as e:
+        logger.error(f"Error restoring seen hashes for {site_key}: {e}")
 
 
 def has_seen_posts_for_site(site_key: str) -> bool:
@@ -254,7 +301,7 @@ def has_seen_posts_for_site(site_key: str) -> bool:
 
 
 def get_recent_seen_urls_by_site(limit_per_site: int = 8) -> dict[str, list[str]]:
-    """Return recent seen post URLs grouped by site_key for compact state backups."""
+    """Return recent seen post URLs grouped by site_key."""
     grouped: dict[str, list[str]] = {}
     with get_connection() as conn:
         cursor = conn.cursor()
@@ -262,7 +309,7 @@ def get_recent_seen_urls_by_site(limit_per_site: int = 8) -> dict[str, list[str]
             """
             SELECT site_key, post_url
             FROM seen_posts
-            WHERE site_key != ''
+            WHERE site_key != '' AND post_url NOT LIKE 'hash://%'
             ORDER BY rowid DESC
             """
         )
@@ -271,6 +318,28 @@ def get_recent_seen_urls_by_site(limit_per_site: int = 8) -> dict[str, list[str]
             bucket = grouped.setdefault(sk, [])
             if len(bucket) < limit_per_site:
                 bucket.append(row["post_url"])
+    return grouped
+
+
+def get_recent_seen_hashes_by_site(limit_per_site: int = 12) -> dict[str, list[str]]:
+    """Return compact 10-char URL hashes grouped by site_key for dense pinned backups."""
+    grouped: dict[str, list[str]] = {}
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT site_key, post_url, url_hash
+            FROM seen_posts
+            WHERE site_key != ''
+            ORDER BY rowid DESC
+            """
+        )
+        for row in cursor.fetchall():
+            sk = row["site_key"]
+            h = row["url_hash"] or compute_url_hash(row["post_url"])
+            bucket = grouped.setdefault(sk, [])
+            if h not in bucket and len(bucket) < limit_per_site:
+                bucket.append(h)
     return grouped
 
 

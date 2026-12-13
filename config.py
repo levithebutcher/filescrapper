@@ -31,9 +31,10 @@ try:
 except ValueError:
     FORUM_GROUP_ID = None
 
-# Feed baseline & rate-limit safeguards
+# Feed baseline, freshness window & rate-limit safeguards
 FEED_INITIAL_POSTS = int(os.getenv("FEED_INITIAL_POSTS", "1"))
 FEED_MAX_NEW_PER_SITE = int(os.getenv("FEED_MAX_NEW_PER_SITE", "5"))
+FEED_MAX_POST_AGE_MINUTES = int(os.getenv("FEED_MAX_POST_AGE_MINUTES", "60"))
 
 # Comma-separated enabled feed site keys for multi-site RSS polling
 _DEFAULT_FEED_SITES = (

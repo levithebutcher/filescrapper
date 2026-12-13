@@ -310,6 +310,14 @@ def _parse_ripcams_article(art, fallback_model_name: str | None = None) -> dict 
         model_name = "Model"
 
     date_display, _ = parse_ripcams_date(None, watch_url)
+    raw_date_iso = None
+    m_dt = re.search(r"(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})", watch_url)
+    if m_dt:
+        try:
+            y, mo, d, h, mn = map(int, m_dt.groups())
+            raw_date_iso = datetime(y, mo, d, h, mn, tzinfo=timezone.utc).isoformat()
+        except Exception:
+            raw_date_iso = None
 
     return {
         "video_url": watch_url,
@@ -321,6 +329,7 @@ def _parse_ripcams_article(art, fallback_model_name: str | None = None) -> dict 
         "thumbnail": thumb,
         "duration": duration,
         "date": date_display,
+        "raw_date": raw_date_iso,
         "model_name": model_name,
         "platform": "Stripchat",
         "platform_name": "RipCams",

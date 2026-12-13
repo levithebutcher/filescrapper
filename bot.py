@@ -30,6 +30,8 @@ from config import (
     BOT_NAME,
     BOT_VERSION,
     BOT_TOKEN,
+    SCRAPER_PROXY,
+    SCRAPER_PROXIES,
 )
 
 # --- Re-export handlers used by runtime routing and unit test patches ---
@@ -195,6 +197,12 @@ def main():
             logger.debug(f"CLI search mode note: {e}")
 
     print(f"🤖 Initializing {BOT_NAME} v{BOT_VERSION} (Search Mode: {get_search_mode()})...")
+    if SCRAPER_PROXIES:
+        raw_p = SCRAPER_PROXY or SCRAPER_PROXIES.get("https") or SCRAPER_PROXIES.get("http") or ""
+        masked_host = raw_p.split("@")[-1] if "@" in raw_p else raw_p
+        logger.info("🌐 Fallback Scraper Proxy: ENABLED (%s)", masked_host)
+    else:
+        logger.info("🌐 Fallback Scraper Proxy: DISABLED (direct requests only)")
     app = Application.builder().token(BOT_TOKEN).concurrent_updates(True).post_init(post_init).build()
 
     # Commands

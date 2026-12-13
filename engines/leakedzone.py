@@ -366,7 +366,10 @@ def search_leakedzone_models(query: str, limit: int = 10) -> list[dict]:
     # 1. Concurrently probe candidate direct slugs
     candidate_slugs = _candidate_lz_slugs(clean_q)
 
+    forbidden_hit = False
+
     def _probe_model_slug(slug: str):
+        nonlocal forbidden_hit
         model_url = f"https://leakedzone.com/{slug}"
         try:
             soup = _fetch_soup(model_url)
@@ -381,6 +384,8 @@ def search_leakedzone_models(query: str, limit: int = 10) -> list[dict]:
                         name = t_raw.split("OnlyFans")[0].strip(" —-(")
                 return {"name": name, "url": model_url, "slug": slug}
         except Exception as e:
+            if "403" in str(e):
+                forbidden_hit = True
             logger.debug(f"Candidate slug check failed for {model_url}: {e}")
         return None
 
@@ -392,10 +397,10 @@ def search_leakedzone_models(query: str, limit: int = 10) -> list[dict]:
                     models.append(m_res)
                     break
 
-    # 2. Creators directory scan (WAF-safe, avoids /search 403 block)
+    # 2. Creators directory scan (stop fast if domain returned HTTP 403 WAF block)
     query_tokens = [w.lower() for w in re.findall(r"\w+", clean_q) if len(w) > 1]
-    if len(models) < limit:
-        for creators_path in ["creators", f"creators?search={quote_plus(clean_q)}"]:
+    if len(models) < limit and not forbidden_hit:
+        for creators_path in [f"creators?search={quote_plus(clean_q)}", "creators"]:
             creators_url = f"https://leakedzone.com/{creators_path}"
             try:
                 soup = _fetch_soup(creators_url)
