@@ -16,6 +16,7 @@ import db
 from config import (
     BOT_NAME,
     DEFAULT_CATEGORY_URL,
+    FORUM_GROUP_ID,
     STREAMING_DOMAINS,
     POST_SEND_DELAY,
     FEED_CHECK_INTERVAL,
@@ -27,6 +28,7 @@ from handlers.session import (
     cancellable_sleep,
 )
 from handlers.delivery import send_post_card, send_livecam_card
+from handlers.rss_poller import poll_forum_feeds
 from handlers.scrapers import process_livecam_scrape, process_topic_scrape
 
 from keyboards import (
@@ -409,6 +411,9 @@ async def chat_member_updated(update: Update, context: ContextTypes.DEFAULT_TYPE
     new_member = result.new_chat_member
 
     if new_member.status in [ChatMemberStatus.ADMINISTRATOR]:
+        if FORUM_GROUP_ID and int(chat.id) == int(FORUM_GROUP_ID):
+            logger.info("✅ Bot granted Admin rights in Forum RSS Group: %s (%s)", chat.title, chat.id)
+            return
         db.add_or_update_channel(
             channel_id=chat.id,
             title=chat.title or "Auto Channel",
@@ -438,18 +443,26 @@ async def chat_member_updated(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 async def auto_feed_loop(app: Application):
     """
-    Background worker: monitors linked channels' categories and broadcasts new drops.
-    Runs continuously without requiring external scheduler libraries.
+    Background RSS-Style Auto-Feed Loop:
+    1. Polls enabled websites and delivers new drops to their dedicated Forum Topics.
+    2. Maintains legacy linked channel feeds (skipping FORUM_GROUP_ID to avoid duplicates).
     """
-    logger.info("🚀 Background Auto-Feed Engine started.")
+    logger.info("🚀 Background Auto-Feed Engine started (interval=%ss).", FEED_CHECK_INTERVAL)
     await asyncio.sleep(10)
 
     while True:
         try:
+            # 1. Multi-site Topic-based RSS Polling
+            if FORUM_GROUP_ID:
+                await poll_forum_feeds(app.bot, FORUM_GROUP_ID)
+
+            # 2. Legacy Channel Auto-Feed
             channels = db.get_all_active_channels()
             if channels:
                 for channel in channels:
                     channel_id = channel["channel_id"]
+                    if FORUM_GROUP_ID and int(channel_id) == int(FORUM_GROUP_ID):
+                        continue
                     cat_url = channel.get("category_url") or DEFAULT_CATEGORY_URL
 
                     try:

@@ -55,6 +55,8 @@ from handlers import (
     setchannel_command,
     chat_member_updated,
     auto_feed_loop,
+    watch_command,
+    watchlist_command,
     scrape_command,
     send_post_card,
     send_livecam_card,
@@ -154,6 +156,8 @@ async def post_init(application: Application):
         BotCommand("domains", "Supported streaming hosts"),
         BotCommand("setchannel", "Link channel for auto-feed"),
         BotCommand("channels", "View connected channels"),
+        BotCommand("watch", "Follow model or forum in auto-feed"),
+        BotCommand("watchlist", "View/remove auto-feed models"),
         BotCommand("mode", "Search mode for sites 1-4 (model/video)"),
         BotCommand("stop", "Stop active category extraction"),
         BotCommand("help", "Help & instructions"),
@@ -207,6 +211,8 @@ def main():
     app.add_handler(CommandHandler("domains", domains_command))
     app.add_handler(CommandHandler("setchannel", setchannel_command))
     app.add_handler(CommandHandler("channels", channels_command))
+    app.add_handler(CommandHandler("watch", watch_command))
+    app.add_handler(CommandHandler("watchlist", watchlist_command))
     app.add_handler(CommandHandler("stop", stop_command))
     app.add_handler(CommandHandler("cancel", stop_command))
 

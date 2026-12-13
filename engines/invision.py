@@ -75,6 +75,21 @@ def is_forum_url(url: str) -> bool:
 
 
 
+def _is_pinned_topic_row(row) -> bool:
+    """Detect pinned/sticky IPS forum topics so they never trip consecutive_older cutoff."""
+    if not row:
+        return False
+    if row.has_attr("data-pinned"):
+        return True
+    row_classes = " ".join(row.get("class") or []).lower()
+    if "pinned" in row_classes or "sticky" in row_classes:
+        return True
+    if row.find(class_=re.compile(r"fa-thumb-tack|pinned|ipsBadge_pinned", re.I)):
+        return True
+    badge = row.find(attrs={"title": re.compile(r"\bpinned\b", re.I)})
+    return badge is not None
+
+
 def _extract_topics_from_soup(
     soup: BeautifulSoup,
     clean_base: str,
@@ -147,6 +162,8 @@ def _extract_topics_from_soup(
                 full_row_text=full_row_text,
             )
             if is_definitely_older:
+                if _is_pinned_topic_row(row):
+                    continue
                 consecutive_older += 1
                 if consecutive_older >= 3:
                     hit_older = True

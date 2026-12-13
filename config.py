@@ -21,8 +21,31 @@ BASE_URL = os.getenv("BASE_URL", "https://dropmms.com").strip().rstrip("/")
 # Default Category URL to monitor for auto-feed if not specified
 DEFAULT_CATEGORY_URL = os.getenv("DEFAULT_CATEGORY_URL", f"{BASE_URL}/forum/2-general/").strip()
 
-# Auto-feed background check interval in seconds (default: 900s = 15 minutes)
-FEED_CHECK_INTERVAL = int(os.getenv("FEED_CHECK_INTERVAL", "900"))
+# Auto-feed background check interval in seconds (default: 3600s = 60 minutes)
+FEED_CHECK_INTERVAL = int(os.getenv("FEED_CHECK_INTERVAL", "3600"))
+
+# Target Telegram Supergroup with Topics (Forum mode) for per-site RSS-style feeds
+_raw_forum_id = os.getenv("FORUM_GROUP_ID", "-1005985055443").strip()
+try:
+    FORUM_GROUP_ID = int(_raw_forum_id) if _raw_forum_id else None
+except ValueError:
+    FORUM_GROUP_ID = None
+
+# Feed baseline & rate-limit safeguards
+FEED_INITIAL_POSTS = int(os.getenv("FEED_INITIAL_POSTS", "1"))
+FEED_MAX_NEW_PER_SITE = int(os.getenv("FEED_MAX_NEW_PER_SITE", "5"))
+
+# Comma-separated enabled feed site keys for multi-site RSS polling
+_DEFAULT_FEED_SITES = (
+    "dropmms,mmstown,mmsvibex,leakedzone,xvideo,hornysapiens,"
+    "thotchicks,mmsdesi,omaal63,desijugar,gulabihub,mmsmaza,livecamrips,ripcams"
+)
+_raw_feed_sites = os.getenv("FEED_ENABLED_SITES", _DEFAULT_FEED_SITES)
+FEED_ENABLED_SITES = [s.strip().lower() for s in _raw_feed_sites.split(",") if s.strip()]
+
+# Optional comma-separated preset watchlist URLs (models or specific forums)
+_raw_watchlist = os.getenv("FEED_WATCHLIST", "")
+FEED_WATCHLIST = [u.strip() for u in _raw_watchlist.split(",") if u.strip()]
 
 # Streaming domains list
 _custom_domains = os.getenv("STREAMING_DOMAINS")

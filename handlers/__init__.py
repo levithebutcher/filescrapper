@@ -67,6 +67,8 @@ from handlers.feed import (
     auto_feed_loop,
     scrape_command,
 )
+from handlers.rss_poller import poll_forum_feeds
+from handlers.watchlist import watch_command, watchlist_command
 
 from handlers.raw_url import handle_raw_url
 from handlers.messages_handler import handle_message
@@ -104,6 +106,9 @@ __all__ = [
     "setchannel_command",
     "chat_member_updated",
     "auto_feed_loop",
+    "poll_forum_feeds",
+    "watch_command",
+    "watchlist_command",
     "scrape_command",
     # Delivery Engine
     "send_post_card",

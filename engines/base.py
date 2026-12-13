@@ -10,6 +10,7 @@ import logging
 import threading
 from enum import Enum
 from datetime import datetime, timezone, timedelta
+from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin, urlparse
 from PIL import Image
 import requests
@@ -533,8 +534,35 @@ class UniversalSort(str, Enum):
     LONGEST = "longest"
 
 
+_WEEKDAY_MAP = {
+    "monday": 0, "mon": 0,
+    "tuesday": 1, "tue": 1, "tues": 1,
+    "wednesday": 2, "wed": 2,
+    "thursday": 3, "thu": 3, "thur": 3, "thurs": 3,
+    "friday": 4, "fri": 4,
+    "saturday": 5, "sat": 5,
+    "sunday": 6, "sun": 6,
+}
+
+
+def _apply_clock_time(s: str, base: datetime, default_hour: int = 12) -> datetime:
+    """Apply extracted HH:MM (optional AM/PM) from text onto a base IST datetime."""
+    m_time = re.search(r"\b(\d{1,2}):(\d{2})(?:\s*([ap]m))?\b", s)
+    if m_time:
+        hr = int(m_time.group(1))
+        mn = int(m_time.group(2))
+        meridiem = m_time.group(3)
+        if meridiem == "pm" and hr < 12:
+            hr += 12
+        elif meridiem == "am" and hr == 12:
+            hr = 0
+        if 0 <= hr <= 23 and 0 <= mn <= 59:
+            return base.replace(hour=hr, minute=mn, second=0, microsecond=0)
+    return base.replace(hour=default_hour, minute=0, second=0, microsecond=0)
+
+
 def parse_relative_to_ist(text: str | None) -> datetime | None:
-    """Parse relative time phrases like '2 hours ago', 'Yesterday at 9:30 PM', '15 mins ago' into IST datetime."""
+    """Parse relative time phrases ('2 hours ago', 'Yesterday at 9:30 PM', 'Monday at 8:00 PM') into IST."""
     if not text:
         return None
     s = str(text).strip().lower()
@@ -543,67 +571,84 @@ def parse_relative_to_ist(text: str | None) -> datetime | None:
     if any(k in s for k in ["just now", "moments ago", "a moment ago", "seconds ago"]):
         return now_ist
 
+    m = re.search(r"\b(\d+)\s*(?:s|sec|secs|second|seconds)\s*ago\b", s)
+    if m:
+        return now_ist - timedelta(seconds=int(m.group(1)))
+
+    if re.search(r"\b(?:a|an)\s+minute\s+ago\b", s):
+        return now_ist - timedelta(minutes=1)
+
     m = re.search(r"\b(\d+)\s*(?:m|min|mins|minute|minutes)\s*ago\b", s)
     if m:
         return now_ist - timedelta(minutes=int(m.group(1)))
+
+    if re.search(r"\b(?:a|an)\s+hour\s+ago\b", s):
+        return now_ist - timedelta(hours=1)
 
     m = re.search(r"\b(\d+)\s*(?:h|hr|hrs|hour|hours)\s*ago\b", s)
     if m:
         return now_ist - timedelta(hours=int(m.group(1)))
 
     if "yesterday" in s:
-        m_time = re.search(r"(\d{1,2}):(\d{2})(?:\s*([ap]m))?", s)
-        base = now_ist - timedelta(days=1)
-        if m_time:
-            hr = int(m_time.group(1))
-            mn = int(m_time.group(2))
-            meridiem = m_time.group(3)
-            if meridiem:
-                if meridiem == "pm" and hr < 12:
-                    hr += 12
-                elif meridiem == "am" and hr == 12:
-                    hr = 0
-            return base.replace(hour=hr, minute=mn, second=0, microsecond=0)
-        return base.replace(hour=12, minute=0, second=0, microsecond=0)
+        return _apply_clock_time(s, now_ist - timedelta(days=1))
 
     if "today" in s:
-        m_time = re.search(r"(\d{1,2}):(\d{2})(?:\s*([ap]m))?", s)
-        if m_time:
-            hr = int(m_time.group(1))
-            mn = int(m_time.group(2))
-            meridiem = m_time.group(3)
-            if meridiem:
-                if meridiem == "pm" and hr < 12:
-                    hr += 12
-                elif meridiem == "am" and hr == 12:
-                    hr = 0
-            return now_ist.replace(hour=hr, minute=mn, second=0, microsecond=0)
+        if re.search(r"\b\d{1,2}:\d{2}", s):
+            return _apply_clock_time(s, now_ist)
         return now_ist
+
+    if re.search(r"\b(?:a|an)\s+day\s+ago\b", s):
+        return now_ist - timedelta(days=1)
 
     m = re.search(r"\b(\d+)\s*(?:d|day|days)\s*ago\b", s)
     if m:
         return now_ist - timedelta(days=int(m.group(1)))
 
-    m = re.search(r"\b(\d+)\s*(?:w|wk|weeks)\s*ago\b", s)
+    if re.search(r"\b(?:a|an)\s+week\s+ago\b", s):
+        return now_ist - timedelta(weeks=1)
+
+    m = re.search(r"\b(\d+)\s*(?:w|wk|wks|week|weeks)\s*ago\b", s)
     if m:
         return now_ist - timedelta(weeks=int(m.group(1)))
 
-    m = re.search(r"\b(\d+)\s*(?:mo|month|months)\s*ago\b", s)
+    if re.search(r"\b(?:a|an)\s+month\s+ago\b", s):
+        return now_ist - timedelta(days=30)
+
+    m = re.search(r"\b(\d+)\s*(?:mo|mos|month|months)\s*ago\b", s)
     if m:
         return now_ist - timedelta(days=int(m.group(1)) * 30)
 
-    m = re.search(r"\b(\d+)\s*(?:y|yr|years)\s*ago\b", s)
+    if re.search(r"\b(?:a|an)\s+year\s+ago\b", s):
+        return now_ist - timedelta(days=365)
+
+    m = re.search(r"\b(\d+)\s*(?:y|yr|yrs|year|years)\s*ago\b", s)
     if m:
         return now_ist - timedelta(days=int(m.group(1)) * 365)
+
+    # Invision-style weekday stamps for 2-6 day old posts (e.g. 'Monday at 9:30 PM', 'Tuesday')
+    m_wd = re.search(
+        r"\b(monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b",
+        s,
+    )
+    if m_wd:
+        target_wd = _WEEKDAY_MAP[m_wd.group(1)]
+        days_back = (now_ist.weekday() - target_wd) % 7
+        candidate = _apply_clock_time(s, now_ist - timedelta(days=days_back))
+        if candidate > now_ist:
+            candidate -= timedelta(days=7)
+        return candidate
 
     return None
 
 
 def parse_to_ist(date_str: str | None) -> datetime | None:
-    """Parse ISO UTC timestamp (or string) and convert to Indian Standard Time (IST, UTC+05:30)."""
+    """Parse ISO, RFC-2822, common text dates, or relative timestamps and convert to IST (UTC+05:30)."""
     if not date_str:
         return None
     s = str(date_str).strip()
+    if not s:
+        return None
+
     try:
         cleaned_iso = s.replace("Z", "+00:00")
         dt = datetime.fromisoformat(cleaned_iso)
@@ -612,6 +657,29 @@ def parse_to_ist(date_str: str | None) -> datetime | None:
         return dt.astimezone(IST_TZ)
     except Exception:
         pass
+
+    # RFC-2822 / HTTP / email date strings (e.g. 'Sun, 13 Dec 2026 04:44:16 +0000')
+    try:
+        dt = parsedate_to_datetime(s)
+        if dt is not None:
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(IST_TZ)
+    except Exception:
+        pass
+
+    # Detect explicit trailing timezone tag on text formats and normalize ordinals ('13th' -> '13')
+    assumed_tz = timezone.utc
+    tz_trimmed = re.sub(r"\s+", " ", s).strip()
+    if re.search(r"\s+IST$", tz_trimmed, flags=re.IGNORECASE):
+        assumed_tz = IST_TZ
+        tz_trimmed = re.sub(r"\s+IST$", "", tz_trimmed, flags=re.IGNORECASE).strip()
+    elif re.search(r"\s+(?:UTC|GMT)$", tz_trimmed, flags=re.IGNORECASE):
+        assumed_tz = timezone.utc
+        tz_trimmed = re.sub(r"\s+(?:UTC|GMT)$", "", tz_trimmed, flags=re.IGNORECASE).strip()
+
+    normalized = re.sub(r"\b(\d{1,2})(?:st|nd|rd|th)\b", r"\1", tz_trimmed, flags=re.IGNORECASE)
+    normalized = re.sub(r"^(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)[a-z]*,\s*", "", normalized, flags=re.IGNORECASE)
 
     for fmt in (
         "%m/%d/%Y %I:%M %p",
@@ -635,6 +703,7 @@ def parse_to_ist(date_str: str | None) -> datetime | None:
         "%d %b %Y, %I:%M %p",
         "%d %B %Y, %I:%M %p",
         "%d %b %Y at %I:%M %p",
+        "%d %B %Y at %I:%M %p",
         "%m/%d/%Y at %I:%M %p",
         "%d/%m/%Y at %I:%M %p",
         "%m/%d/%Y, %I:%M %p",
@@ -643,10 +712,12 @@ def parse_to_ist(date_str: str | None) -> datetime | None:
         "%Y/%m/%d %H:%M:%S",
         "%Y/%m/%d %H:%M",
         "%Y/%m/%d",
+        "%d %b %y",
+        "%b %d, %y",
     ):
         try:
-            dt = datetime.strptime(s, fmt)
-            dt = dt.replace(tzinfo=timezone.utc)
+            dt = datetime.strptime(normalized, fmt)
+            dt = dt.replace(tzinfo=assumed_tz)
             return dt.astimezone(IST_TZ)
         except Exception:
             continue
@@ -873,6 +944,16 @@ def check_date_filter_match(
                 return True, False
             else:
                 return False, True
+
+    # Rule 3b: Fall back to parsed relative time_text (e.g. 'Monday at 9:30 PM', 'a day ago')
+    if tt and not dt_ist:
+        dt_rel = parse_relative_to_ist(tt)
+        if dt_rel:
+            rel_date = dt_rel.date()
+            if date_filter == "today":
+                return (True, False) if rel_date >= today_ist else (False, True)
+            if date_filter in ["yesterday", "2days"]:
+                return (True, False) if rel_date >= yesterday_ist else (False, True)
 
     # Rule 4: Explicit calendar dates in relative text
     if date_filter == "today" and combined_text:

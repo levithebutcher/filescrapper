@@ -60,6 +60,7 @@ from handlers.callbacks.kvs import handle_kvs_callback
 from handlers.callbacks.tc import handle_tc_callback
 from handlers.callbacks.desi import handle_desi_callback
 from handlers.callbacks.mms import handle_mms_callback
+from handlers.watchlist import handle_watchlist_callback
 
 logger = logging.getLogger(__name__)
 
@@ -326,8 +327,9 @@ async def callback_query_handler(update: Update, context: ContextTypes.DEFAULT_T
             logger.error(f"Error unlinking channel: {e}")
         return
 
-    # 5. Sub-router delegation (LiveCam models & platforms 1-4 + Forums/WP/Tube)
+    # 5. Sub-router delegation (LiveCam models & platforms 1-4 + Forums/WP/Tube + Watchlist)
     for router in (
+        handle_watchlist_callback,
         _handle_livecam_model_callback,
         handle_lz_callback,
         handle_kvs_callback,

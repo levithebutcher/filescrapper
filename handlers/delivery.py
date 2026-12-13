@@ -51,8 +51,11 @@ async def _send_text_with_retry(
     reply_markup=None,
     disable_web_page_preview: bool = True,
     error_context: str = "card",
+    message_thread_id: int | None = None,
+    raise_on_error: bool = False,
 ):
     """Send text (chunked if >4096 chars) with RetryAfter handling and cancellation checks."""
+    thread_kwargs = {"message_thread_id": message_thread_id} if message_thread_id is not None else {}
     chunks = _split_html_chunks(text)
     for idx, chunk in enumerate(chunks):
         if is_scrape_cancelled(chat_id):
@@ -65,6 +68,7 @@ async def _send_text_with_retry(
                 parse_mode=ParseMode.HTML,
                 disable_web_page_preview=disable_web_page_preview,
                 reply_markup=chunk_markup,
+                **thread_kwargs,
             )
         except RetryAfter as e:
             await asyncio.sleep(e.retry_after + 1)
@@ -76,9 +80,12 @@ async def _send_text_with_retry(
                 parse_mode=ParseMode.HTML,
                 disable_web_page_preview=disable_web_page_preview,
                 reply_markup=chunk_markup,
+                **thread_kwargs,
             )
         except Exception as e:
             logger.error(f"Failed to send {error_context} to {chat_id}: {e}")
+            if raise_on_error:
+                raise
             break
 
 
@@ -93,8 +100,11 @@ async def _deliver_card(
     disable_web_page_preview: bool,
     error_context: str,
     reply_markup=None,
+    message_thread_id: int | None = None,
+    raise_on_error: bool = False,
 ):
     """Download first valid thumbnail candidate and deliver card via photo or text fallback."""
+    thread_kwargs = {"message_thread_id": message_thread_id} if message_thread_id is not None else {}
     image_bytes = None
     for cand_url in candidates[:8]:
         if is_scrape_cancelled(chat_id):
@@ -119,6 +129,7 @@ async def _deliver_card(
                 caption=caption,
                 parse_mode=ParseMode.HTML,
                 reply_markup=reply_markup,
+                **thread_kwargs,
             )
             return
         except RetryAfter as e:
@@ -134,6 +145,7 @@ async def _deliver_card(
                     caption=caption,
                     parse_mode=ParseMode.HTML,
                     reply_markup=reply_markup,
+                    **thread_kwargs,
                 )
                 return
             except Exception:
@@ -153,6 +165,7 @@ async def _deliver_card(
                 photo=photo_file,
                 caption=short_caption,
                 parse_mode=ParseMode.HTML,
+                **thread_kwargs,
             )
         except Exception as e:
             logger.warning(f"Detached photo send failed ({error_context}): {e}")
@@ -167,10 +180,20 @@ async def _deliver_card(
         reply_markup=reply_markup,
         disable_web_page_preview=disable_web_page_preview,
         error_context=error_context,
+        message_thread_id=message_thread_id,
+        raise_on_error=raise_on_error,
     )
 
 
-async def send_post_card(bot, chat_id: int | str, details: dict, user_id: int = None, reply_markup=None):
+async def send_post_card(
+    bot,
+    chat_id: int | str,
+    details: dict,
+    user_id: int = None,
+    reply_markup=None,
+    message_thread_id: int | None = None,
+    raise_on_error: bool = False,
+):
     """Deliver a clean post card with downloaded thumbnail bytes and copyable link(s)."""
     if is_scrape_cancelled(chat_id):
         return
@@ -193,10 +216,20 @@ async def send_post_card(bot, chat_id: int | str, details: dict, user_id: int = 
         disable_web_page_preview=True,
         error_context="post card",
         reply_markup=reply_markup,
+        message_thread_id=message_thread_id,
+        raise_on_error=raise_on_error,
     )
 
 
-async def send_livecam_card(bot, chat_id: int | str, details: dict, user_id: int | str = None, reply_markup=None):
+async def send_livecam_card(
+    bot,
+    chat_id: int | str,
+    details: dict,
+    user_id: int | str = None,
+    reply_markup=None,
+    message_thread_id: int | None = None,
+    raise_on_error: bool = False,
+):
     """Deliver a clean LiveCam card with uncropped HD thumbnail and copyable links."""
     if is_scrape_cancelled(chat_id):
         return
@@ -230,6 +263,8 @@ async def send_livecam_card(bot, chat_id: int | str, details: dict, user_id: int
         disable_web_page_preview=False,
         error_context="LiveCam card",
         reply_markup=reply_markup,
+        message_thread_id=message_thread_id,
+        raise_on_error=raise_on_error,
     )
 
 

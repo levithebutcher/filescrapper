@@ -53,6 +53,7 @@ def clear_transient_states(context: ContextTypes.DEFAULT_TYPE, include_search_re
         context.user_data.pop(key, None)
     context.user_data.pop("awaiting_search", None)
     context.user_data.pop("awaiting_search_flow", None)
+    context.user_data.pop("awaiting_watch_flow", None)
     if include_search_results:
         context.user_data.pop("active_search_results", None)
 

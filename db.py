@@ -53,13 +53,45 @@ def init_db():
             """
         )
 
-        # 2. Seen Posts (to prevent duplicate auto-posting to channels)
+        # 2. Seen Posts (to prevent duplicate auto-posting to channels / forum topics)
         cursor.execute(
             """
             CREATE TABLE IF NOT EXISTS seen_posts (
                 post_url TEXT PRIMARY KEY,
                 title TEXT,
+                site_key TEXT DEFAULT '',
                 first_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        cursor.execute("PRAGMA table_info(seen_posts)")
+        seen_cols = [r[1] for r in cursor.fetchall()]
+        if "site_key" not in seen_cols:
+            cursor.execute("ALTER TABLE seen_posts ADD COLUMN site_key TEXT DEFAULT ''")
+
+        # 2b. Forum Topic Registry (maps site_key -> Telegram message_thread_id)
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS site_topics (
+                site_key TEXT PRIMARY KEY,
+                chat_id INTEGER NOT NULL,
+                topic_name TEXT NOT NULL,
+                thread_id INTEGER NOT NULL,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+
+        # 2c. Per-Site Feed Sources (specific model profiles or forum categories to poll)
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS feed_sources (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                site_key TEXT NOT NULL,
+                source_type TEXT NOT NULL DEFAULT 'model',
+                label TEXT NOT NULL,
+                source_url TEXT NOT NULL UNIQUE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
             """
         )
@@ -168,25 +200,205 @@ def remove_channel(channel_id: int) -> bool:
 # --- Seen Posts Tracker ---
 
 def is_post_seen(post_url: str) -> bool:
-    """Check if a post has already been posted to channels."""
+    """Check if a post has already been posted to channels or forum topics."""
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT 1 FROM seen_posts WHERE post_url = ?", (post_url,))
         return cursor.fetchone() is not None
 
 
-def mark_post_seen(post_url: str, title: str = ""):
+def mark_post_seen(post_url: str, title: str = "", site_key: str = ""):
     """Record a post as posted to avoid duplicates."""
     try:
         with get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "INSERT OR IGNORE INTO seen_posts (post_url, title, first_seen) VALUES (?, ?, CURRENT_TIMESTAMP)",
-                (post_url, title),
+                """
+                INSERT INTO seen_posts (post_url, title, site_key, first_seen)
+                VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(post_url) DO UPDATE SET
+                    site_key = CASE WHEN excluded.site_key != '' THEN excluded.site_key ELSE seen_posts.site_key END
+                """,
+                (post_url, title, site_key),
             )
             conn.commit()
     except Exception as e:
         logger.error(f"Error marking post as seen: {e}")
+
+
+def bulk_mark_posts_seen(items: list[tuple[str, str]], site_key: str = ""):
+    """Record multiple posts as seen in a single transaction (used for baseline seeding)."""
+    if not items:
+        return
+    try:
+        with get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.executemany(
+                """
+                INSERT OR IGNORE INTO seen_posts (post_url, title, site_key, first_seen)
+                VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+                """,
+                [(url, title or "", site_key) for url, title in items if url],
+            )
+            conn.commit()
+    except Exception as e:
+        logger.error(f"Error bulk-marking posts seen for {site_key}: {e}")
+
+
+def has_seen_posts_for_site(site_key: str) -> bool:
+    """Check whether any baseline/seen posts exist for a given feed site."""
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT 1 FROM seen_posts WHERE site_key = ? LIMIT 1", (site_key,))
+        return cursor.fetchone() is not None
+
+
+def get_recent_seen_urls_by_site(limit_per_site: int = 8) -> dict[str, list[str]]:
+    """Return recent seen post URLs grouped by site_key for compact state backups."""
+    grouped: dict[str, list[str]] = {}
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT site_key, post_url
+            FROM seen_posts
+            WHERE site_key != ''
+            ORDER BY rowid DESC
+            """
+        )
+        for row in cursor.fetchall():
+            sk = row["site_key"]
+            bucket = grouped.setdefault(sk, [])
+            if len(bucket) < limit_per_site:
+                bucket.append(row["post_url"])
+    return grouped
+
+
+# --- Forum Topic Registry ---
+
+def get_site_topic(site_key: str, chat_id: int | None = None) -> int | None:
+    """Get stored Telegram forum message_thread_id for a feed site."""
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        if chat_id is not None:
+            cursor.execute(
+                "SELECT thread_id FROM site_topics WHERE site_key = ? AND chat_id = ?",
+                (site_key, int(chat_id)),
+            )
+        else:
+            cursor.execute("SELECT thread_id FROM site_topics WHERE site_key = ?", (site_key,))
+        row = cursor.fetchone()
+        return int(row["thread_id"]) if row else None
+
+
+def set_site_topic(site_key: str, chat_id: int, topic_name: str, thread_id: int) -> bool:
+    """Persist Telegram forum topic ID mapping for a site."""
+    try:
+        with get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO site_topics (site_key, chat_id, topic_name, thread_id, updated_at)
+                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(site_key) DO UPDATE SET
+                    chat_id = excluded.chat_id,
+                    topic_name = excluded.topic_name,
+                    thread_id = excluded.thread_id,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (site_key, int(chat_id), topic_name, int(thread_id)),
+            )
+            conn.commit()
+            return True
+    except Exception as e:
+        logger.error(f"Error saving topic mapping for {site_key}: {e}")
+        return False
+
+
+def get_all_site_topics(chat_id: int | None = None) -> dict[str, dict]:
+    """Retrieve all saved site -> forum topic mappings."""
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        if chat_id is not None:
+            cursor.execute("SELECT * FROM site_topics WHERE chat_id = ?", (int(chat_id),))
+        else:
+            cursor.execute("SELECT * FROM site_topics")
+        return {row["site_key"]: dict(row) for row in cursor.fetchall()}
+
+
+def delete_site_topic(site_key: str) -> bool:
+    """Remove a stale forum topic mapping so it can be recreated."""
+    try:
+        with get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM site_topics WHERE site_key = ?", (site_key,))
+            conn.commit()
+            return cursor.rowcount > 0
+    except Exception as e:
+        logger.error(f"Error deleting topic mapping for {site_key}: {e}")
+        return False
+
+
+# --- Per-Site Feed Sources (Watched Models & Selected Forums) ---
+
+def add_feed_source(site_key: str, source_url: str, label: str = "", source_type: str = "model") -> bool:
+    """Add or update a watched model profile or forum category URL for polling."""
+    clean_url = source_url.strip()
+    if not clean_url:
+        return False
+    clean_site = site_key.strip().lower()
+    clean_type = source_type.strip().lower() if source_type else "model"
+    clean_label = (label or clean_url).strip()
+    try:
+        with get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO feed_sources (site_key, source_type, label, source_url)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(source_url) DO UPDATE SET
+                    site_key = excluded.site_key,
+                    source_type = excluded.source_type,
+                    label = CASE WHEN excluded.label != '' THEN excluded.label ELSE feed_sources.label END
+                """,
+                (clean_site, clean_type, clean_label, clean_url),
+            )
+            conn.commit()
+            return True
+    except Exception as e:
+        logger.error(f"Error adding feed source {clean_url}: {e}")
+        return False
+
+
+def remove_feed_source(source_url_or_id: str | int) -> bool:
+    """Remove a watched model or forum source by numeric id or URL."""
+    try:
+        with get_connection() as conn:
+            cursor = conn.cursor()
+            val = str(source_url_or_id).strip()
+            if val.isdigit():
+                cursor.execute("DELETE FROM feed_sources WHERE id = ?", (int(val),))
+            else:
+                cursor.execute("DELETE FROM feed_sources WHERE source_url = ?", (val,))
+            conn.commit()
+            return cursor.rowcount > 0
+    except Exception as e:
+        logger.error(f"Error removing feed source {source_url_or_id}: {e}")
+        return False
+
+
+def get_feed_sources(site_key: str | None = None) -> list[dict]:
+    """List watched models/forums globally or for a specific site_key."""
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        if site_key:
+            cursor.execute(
+                "SELECT * FROM feed_sources WHERE site_key = ? ORDER BY id ASC",
+                (site_key.strip().lower(),),
+            )
+        else:
+            cursor.execute("SELECT * FROM feed_sources ORDER BY site_key ASC, id ASC")
+        return [dict(row) for row in cursor.fetchall()]
 
 
 # --- Bot Settings (Key-Value) ---

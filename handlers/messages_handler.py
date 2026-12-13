@@ -173,6 +173,14 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await stop_command(update, context)
         return
 
+    # 0b. Watchlist Model Search / URL Prompt Flow
+    watch_flow = context.user_data.pop("awaiting_watch_flow", None)
+    if watch_flow:
+        await _delete_message_safe(update.effective_message)
+        from handlers.watchlist import handle_watch_text_input
+        await handle_watch_text_input(update, context, watch_flow, text)
+        return
+
     # 0. Interactive Search Keyword Input Flow (HIGHEST PRIORITY)
     search_flow = context.user_data.pop("awaiting_search_flow", None)
     if search_flow:
