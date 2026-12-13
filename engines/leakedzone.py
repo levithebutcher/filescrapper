@@ -402,12 +402,12 @@ def search_leakedzone_models(query: str, limit: int = 10) -> list[dict]:
                 if soup:
                     for a in soup.find_all("a", href=True):
                         href = a["href"].strip()
-                        m = re.search(r"https?://leakedzone\.com/([a-zA-Z0-9_-]+)$", href)
+                        m = re.search(r"https?://leakedzone\.com/([a-zA-Z0-9_.-]+)/?$", href)
                         if not m:
-                            m = re.search(r"^/([a-zA-Z0-9_-]+)$", href)
+                            m = re.search(r"^/([a-zA-Z0-9_.-]+)/?$", href)
                         if m:
                             cand_slug = m.group(1).lower()
-                            if cand_slug not in seen and not any(x in cand_slug for x in ["search", "login", "register", "terms", "privacy", "dmca", "creators", "videos", "shorts", "feed", "request"]):
+                            if cand_slug not in seen and not any(x in cand_slug for x in ["search", "login", "register", "terms", "privacy", "dmca", "creators", "videos", "shorts", "feed", "request", "premium", "support", "user", "usc2257", "return-and-refund"]):
                                 name = a.get_text(strip=True) or cand_slug.replace("-", " ").title()
                                 if query_tokens and not any(t in cand_slug or t in name.lower() for t in query_tokens):
                                     continue

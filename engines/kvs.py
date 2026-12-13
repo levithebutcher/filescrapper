@@ -385,12 +385,16 @@ def get_kvs_listing_items(
     return items
 
 
+def _is_xvideo_key(site_key: str) -> bool:
+    return str(site_key or "").strip().lower() in ("xvideotube", "xvideo", "xvid", "x-video")
+
+
 def search_kvs(site_key: str, query: str, page: int = 1, limit: int = 25) -> list[dict]:
     """Search videos on KVS site."""
     encoded_q = quote_plus(query.strip())
-    if site_key == "xvideotube":
+    if _is_xvideo_key(site_key):
         search_url = f"https://x-video.tube/search/{encoded_q}/"
-    elif site_key == "viralxxxporn":
+    elif str(site_key or "").strip().lower() == "viralxxxporn":
         search_url = f"https://viralxxxporn.com/search/{encoded_q}/"
     else:
         search_url = f"https://hornysapiens.com/search/{encoded_q}/"
@@ -408,9 +412,9 @@ def search_kvs_models(site_key: str, query: str, limit: int = 10) -> list[dict]:
     seen_names = set()
     query_tokens = [w.lower() for w in re.findall(r"\w+", clean_q) if len(w) > 1]
 
-    if site_key == "xvideotube":
+    if _is_xvideo_key(site_key):
         base_domain = "https://x-video.tube"
-    elif site_key == "viralxxxporn":
+    elif str(site_key or "").strip().lower() == "viralxxxporn":
         base_domain = "https://viralxxxporn.com"
     else:
         base_domain = "https://hornysapiens.com"
@@ -420,7 +424,7 @@ def search_kvs_models(site_key: str, query: str, limit: int = 10) -> list[dict]:
     slug_compact = re.sub(r"[^a-zA-Z0-9_-]", "", clean_q.lower().replace(" ", ""))
 
     candidate_paths = []
-    if site_key == "xvideotube":
+    if _is_xvideo_key(site_key):
         candidate_paths = [
             (f"/models/{slug_hyphen}/", clean_q.title(), slug_hyphen),
             (f"/tags/{slug_hyphen}-onlyfans-leaked/videos/", f"{clean_q.title()} OnlyFans Leaked", f"{slug_hyphen}-onlyfans-leaked"),

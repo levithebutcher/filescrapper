@@ -397,6 +397,59 @@ class TestRssPollerAndTopicRouting(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(db.get_feed_sources("ripcams")), 1)
             self.assertEqual(len(db.get_feed_sources("dropmms")), 1)
 
+    def test_kvs_xvideo_key_normalization_and_leakedzone_dot_slugs(self):
+        from bs4 import BeautifulSoup
+        from engines.kvs import search_kvs, search_kvs_models
+        from engines.leakedzone import search_leakedzone_models
+        from engines.base import _fetch_soup, _try_cf_fetch
+
+        # 1. 'xvideo' key must hit x-video.tube (not hornysapiens.com)
+        with patch("engines.kvs.get_kvs_listing_items", return_value=[]) as mock_list:
+            search_kvs("xvideo", "sample")
+            self.assertIn("https://x-video.tube/search/sample/", mock_list.call_args[0][0])
+
+        with patch("engines.kvs._fetch_soup", return_value=None):
+            # Verify search_kvs_models resolves candidate URLs against x-video.tube
+            with patch("engines.kvs._fetch_soup") as mock_fetch:
+                mock_soup = BeautifulSoup(
+                    "<html><title>Polly - X-video</title><a href='/videos/123/clip'>Clip</a></html>",
+                    "html.parser",
+                )
+                mock_fetch.return_value = mock_soup
+                res = search_kvs_models("xvideo", "polly", limit=5)
+                self.assertTrue(any("https://x-video.tube/" in m["url"] for m in res))
+
+        # 2. LeakedZone creators regex matches slugs containing dots and trailing slashes
+        lz_html = """
+        <html><body>
+            <a href="https://leakedzone.com/sample.creator/">Sample.Creator</a>
+        </body></html>
+        """
+        with patch("engines.leakedzone._fetch_soup", return_value=BeautifulSoup(lz_html, "html.parser")):
+            lz_res = search_leakedzone_models("sample", limit=5)
+            self.assertTrue(any(m["slug"] == "sample.creator" for m in lz_res))
+
+        # 3. _fetch_soup handles curl_cffi-style HTTPError (with .response.status_code) as HTTP Error 404/403
+        class CustomCfHttpError(Exception):
+            def __init__(self, status_code):
+                self.response = MagicMock(status_code=status_code, reason="Forbidden")
+                super().__init__(f"HTTP Error {status_code}: Forbidden")
+
+        with patch("engines.base._fetch_url", side_effect=CustomCfHttpError(403)):
+            with self.assertRaises(RuntimeError) as ctx:
+                _fetch_soup("https://livecamrips.to/search/test")
+            self.assertIn("HTTP Error 403", str(ctx.exception))
+
+        # 4. _try_cf_fetch rotates browser profiles on 403 and preserves last_resp
+        mock_sess = MagicMock()
+        r_403 = MagicMock(status_code=403)
+        r_200 = MagicMock(status_code=200)
+        mock_sess.get.side_effect = [r_403, r_200]
+        with patch("engines.base.get_cffi_session", return_value=mock_sess), \
+             patch("engines.base.HAS_CLOUDSCRAPER", False):
+            got = _try_cf_fetch("https://desijugar.me/", {"Referer": "https://desijugar.me/"}, 10, ("chrome131", "chrome124"))
+            self.assertIs(got, r_200)
+
 
 if __name__ == "__main__":
     unittest.main()

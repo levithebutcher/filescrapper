@@ -363,8 +363,24 @@ _cffi_session = None
 
 
 _cffi_lock = threading.Lock()
-_CF_DOMAINS = ("livecamrips.to", "livecamrips.com", "livecamrips.me", "livecamrips.cc", "leakedzone.com", "omaal63.net", "desijugar.me", "gulabihub.com")
+_CF_DOMAINS = (
+    "livecamrips.to",
+    "livecamrips.com",
+    "livecamrips.me",
+    "livecamrips.cc",
+    "leakedzone.com",
+    "omaal63.net",
+    "desijugar.me",
+    "gulabihub.com",
+    "mmsmaza.im",
+    "x-video.tube",
+    "hornysapiens.com",
+    "thotchicks.com",
+    "ripcams.com",
+    "mmsvibex.life",
+)
 _ANTIBOT_STATUSES = (403, 429, 503)
+_DEFAULT_CF_BROWSERS = ("chrome131", "chrome136", "chrome124", "chrome120")
 
 
 def get_cffi_session():
@@ -397,17 +413,23 @@ def get_cffi_session():
 
 
 def _try_cf_fetch(url: str, fetch_headers: dict, timeout: int, browsers: tuple[str, ...]):
-    """Try Cloudflare-aware transports; return response immediately on success or non-retryable 404."""
+    """Try Cloudflare-aware transports; return response on success or final fallback status."""
     session = get_cffi_session()
+    last_resp = None
     if session:
-        # Strip connection-level and conflicting headers so curl_cffi maintains authentic HTTP/2 browser fingerprints
+        # Preserve authentic HTTP/2 browser headers from curl_cffi; keep Referer & Accept-Language
         cf_headers = {
             k: v for k, v in fetch_headers.items()
-            if k.lower() not in ("connection", "user-agent", "accept-encoding", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform")
+            if k.lower() not in (
+                "connection", "user-agent", "accept", "accept-encoding",
+                "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform",
+            )
         }
+        warmed_origin = False
         for browser in browsers:
             try:
                 resp = session.get(url, headers=cf_headers, impersonate=browser, timeout=timeout)
+                last_resp = resp
                 if resp.status_code < 400 or resp.status_code in (400, 404, 410):
                     return resp
                 if resp.status_code in (403, 429) and "livecamrips.to" in url:
@@ -415,6 +437,7 @@ def _try_cf_fetch(url: str, fetch_headers: dict, timeout: int, browsers: tuple[s
                     try:
                         logger.debug(f"Failing over from livecamrips.to to mirror {alt_url}")
                         alt_resp = session.get(alt_url, headers=cf_headers, impersonate=browser, timeout=timeout)
+                        last_resp = alt_resp
                         if alt_resp.status_code < 400 or alt_resp.status_code in (400, 404, 410):
                             return alt_resp
                     except Exception as alt_err:
@@ -422,7 +445,8 @@ def _try_cf_fetch(url: str, fetch_headers: dict, timeout: int, browsers: tuple[s
                 if resp.status_code == 429:
                     logger.debug(f"Rate limited (429) for {url}")
                     return resp
-                if resp.status_code == 403 and any(d in url.lower() for d in _CF_DOMAINS):
+                if resp.status_code == 403 and not warmed_origin and any(d in url.lower() for d in _CF_DOMAINS):
+                    warmed_origin = True
                     domain_match = re.search(r"https?://[^/]+", url)
                     if domain_match:
                         origin = domain_match.group(0) + "/"
@@ -434,6 +458,7 @@ def _try_cf_fetch(url: str, fetch_headers: dict, timeout: int, browsers: tuple[s
                                     retry_headers = dict(cf_headers)
                                     retry_headers["Referer"] = origin
                                     retry_resp = session.get(url, headers=retry_headers, impersonate=browser, timeout=timeout)
+                                    last_resp = retry_resp
                                     if retry_resp.status_code < 400 or retry_resp.status_code in (400, 404, 410, 429):
                                         return retry_resp
                             except Exception as warm_err:
@@ -453,15 +478,17 @@ def _try_cf_fetch(url: str, fetch_headers: dict, timeout: int, browsers: tuple[s
             )
             if resp.status_code < 400 or resp.status_code in (400, 404, 410):
                 return resp
+            if last_resp is None:
+                last_resp = resp
         except Exception as e:
             logger.debug(f"cloudscraper fetch note for {url}: {e}")
-    return None
+    return last_resp
 
 
 def _fetch_url(url: str, timeout: int = REQUEST_TIMEOUT):
     """
     Intelligent multi-tier HTTP fetcher:
-    - Uses persistent curl_cffi/cloudscraper for Cloudflare-protected targets.
+    - Uses persistent curl_cffi (rotating modern Chrome TLS profiles) & cloudscraper for CF targets.
     - Immediately surfaces definitive 4xx misses (404/410) without slow fallback loops.
     - Uses connection-pooled requests.Session with anti-bot upgrade on 403/429/503.
     """
@@ -473,17 +500,26 @@ def _fetch_url(url: str, timeout: int = REQUEST_TIMEOUT):
         fetch_headers["Referer"] = domain_match.group(0) + "/"
 
     if is_cf_target:
-        cf_resp = _try_cf_fetch(url, fetch_headers, timeout, ("chrome120",))
+        cf_resp = _try_cf_fetch(url, fetch_headers, timeout, _DEFAULT_CF_BROWSERS)
         if cf_resp is not None:
             if cf_resp.status_code < 400:
                 return cf_resp
+            if cf_resp.status_code in (400, 404, 410):
+                cf_resp.raise_for_status()
+            # Try direct session fallback once in case CF session had stale/IP-mismatched state
+            try:
+                plain_resp = _session.get(url, headers=fetch_headers, timeout=timeout)
+                if plain_resp.status_code < 400:
+                    return plain_resp
+            except Exception:
+                pass
             cf_resp.raise_for_status()
         if HAS_CURL_CFFI:
             raise RuntimeError(f"Cloudflare transport could not retrieve {url}")
 
     resp = _session.get(url, headers=fetch_headers, timeout=timeout)
     if resp.status_code in _ANTIBOT_STATUSES:
-        cf_resp = _try_cf_fetch(url, fetch_headers, timeout, ("chrome120",))
+        cf_resp = _try_cf_fetch(url, fetch_headers, timeout, _DEFAULT_CF_BROWSERS)
         if cf_resp is not None and cf_resp.status_code < 400:
             return cf_resp
 
@@ -509,15 +545,24 @@ def _fetch_soup(url: str) -> BeautifulSoup:
     except requests.exceptions.ConnectionError as e:
         logger.error(f"Connection error while fetching {url}: {e}")
         raise RuntimeError("Website connection failed. Network or ISP block possible.") from e
-    except requests.exceptions.HTTPError as e:
-        status_code = e.response.status_code if e.response is not None else "Unknown"
-        reason = e.response.reason if e.response is not None else str(e)
-        if status_code == 404:
-            logger.debug(f"HTTP 404 for {url}: {reason}")
-        else:
-            logger.error(f"HTTP error for {url}: {status_code} - {reason}")
-        raise RuntimeError(f"HTTP Error {status_code}: {reason}") from e
     except Exception as e:
+        # Handle both requests.HTTPError and curl_cffi HTTPError / timeout consistently
+        err_resp = getattr(e, "response", None)
+        status_code = getattr(err_resp, "status_code", None)
+        if status_code is None:
+            m_code = re.search(r"HTTP Error (\d{3})", str(e))
+            if m_code:
+                status_code = int(m_code.group(1))
+        if status_code is not None:
+            reason = getattr(err_resp, "reason", None) or str(e)
+            if status_code == 404:
+                logger.debug(f"HTTP 404 for {url}: {reason}")
+            else:
+                logger.error(f"HTTP error for {url}: {status_code} - {reason}")
+            raise RuntimeError(f"HTTP Error {status_code}: {reason}") from e
+        if "timed out" in str(e).lower() or "timeout" in type(e).__name__.lower():
+            logger.error(f"Timeout while fetching {url}: {e}")
+            raise RuntimeError(f"Connection timeout ({REQUEST_TIMEOUT}s exceeded)") from e
         logger.error(f"Unexpected error fetching {url}: {e}")
         raise RuntimeError(f"Error fetching page: {str(e)}") from e
 
