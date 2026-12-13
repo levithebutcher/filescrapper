@@ -450,6 +450,67 @@ class TestRssPollerAndTopicRouting(unittest.IsolatedAsyncioTestCase):
             got = _try_cf_fetch("https://desijugar.me/", {"Referer": "https://desijugar.me/"}, 10, ("chrome131", "chrome124"))
             self.assertIs(got, r_200)
 
+    def test_direct_first_proxy_fallback_and_mmsmaza_beauty(self):
+        import requests
+        from engines.base import _fetch_url, download_image_bytes
+        from engines.wordpress import is_wp_locker_url
+        from handlers.rss_poller import detect_feed_source_from_url
+
+        self.assertTrue(is_wp_locker_url("https://mmsmaza.beauty/sample-clip/"))
+        self.assertEqual(detect_feed_source_from_url("https://mmsmaza.beauty/sample-clip/")[0], "mmsmaza")
+
+        r_403 = MagicMock(status_code=403)
+        r_403.raise_for_status.side_effect = requests.exceptions.HTTPError("403 Forbidden")
+        r_200 = MagicMock(status_code=200, text="<html>ok</html>")
+
+        # 1. Direct succeeds -> proxy never touched
+        with patch("engines.base.SCRAPER_PROXIES", {"https": "http://u:p@proxy:7777"}), \
+             patch("engines.base._try_cf_fetch", return_value=r_200) as mock_cf:
+            got = _fetch_url("https://livecamrips.to/search/test", timeout=5)
+            self.assertIs(got, r_200)
+            mock_cf.assert_called_once()
+            self.assertFalse(mock_cf.call_args.kwargs.get("use_proxy", False))
+
+        # 2. Direct gets 403 -> single fallback call with use_proxy=True
+        with patch("engines.base.SCRAPER_PROXIES", {"https": "http://u:p@proxy:7777"}), \
+             patch("engines.base._try_cf_fetch", side_effect=[r_403, r_200]) as mock_cf, \
+             patch("engines.base._session.get", return_value=r_403):
+            got = _fetch_url("https://livecamrips.to/search/test", timeout=5)
+            self.assertIs(got, r_200)
+            self.assertEqual(mock_cf.call_count, 2)
+            self.assertFalse(mock_cf.call_args_list[0].kwargs.get("use_proxy", False))
+            self.assertTrue(mock_cf.call_args_list[1].kwargs.get("use_proxy", False))
+
+        # 3. Image downloads always keep allow_proxy=False
+        with patch("engines.base._fetch_url", return_value=MagicMock(status_code=404, content=b"")) as mock_fu:
+            download_image_bytes("https://example.com/thumb.jpg")
+            self.assertFalse(mock_fu.call_args.kwargs.get("allow_proxy", True))
+
+    async def test_wt_add_enforces_domain_lock_against_kvs_mixup(self):
+        import db
+        from handlers.watchlist import handle_watchlist_callback
+
+        hs_url = "https://hornysapiens.com/models/angela-white/"
+        sid = db.get_or_create_short_id(hs_url)
+        cb_update = MagicMock()
+        cb_update.effective_user = MagicMock(id=99999)
+        cb_update.callback_query = MagicMock()
+        cb_update.callback_query.answer = AsyncMock()
+        cb_update.callback_query.edit_message_text = AsyncMock()
+        context = MagicMock()
+        context.bot = MagicMock()
+        context.user_data = {f"watch_cand_{sid}": {"name": "Angela White", "url": hs_url}}
+
+        with patch("handlers.watchlist._is_owner", return_value=True), \
+             patch("handlers.watchlist._sync_pinned_best_effort", new_callable=AsyncMock):
+            # Even if callback says xvideo, domain lock saves under hornysapiens!
+            handled = await handle_watchlist_callback(f"wt_add:xvideo:{sid}", cb_update, context)
+            self.assertTrue(handled)
+            self.assertEqual(db.get_feed_sources("xvideo"), [])
+            hs_rows = db.get_feed_sources("hornysapiens")
+            self.assertEqual(len(hs_rows), 1)
+            self.assertEqual(hs_rows[0]["source_url"], hs_url)
+
 
 if __name__ == "__main__":
     unittest.main()

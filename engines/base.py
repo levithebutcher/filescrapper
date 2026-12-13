@@ -37,6 +37,7 @@ from config import (
     STREAMING_DOMAINS,
     REQUEST_TIMEOUT,
     PROXIES,
+    SCRAPER_PROXIES,
 )
 
 logger = logging.getLogger(__name__)
@@ -49,6 +50,7 @@ SUPPORTED_SITE_DOMAINS = (
     "omaal63.net",
     "desijugar.me",
     "mmsmaza.im",
+    "mmsmaza.beauty",
     "livecamrips.to",
     "livecamrips.com",
     "leakedzone.com",
@@ -360,6 +362,7 @@ def extract_tags_and_quality(title: str) -> tuple[str, list[str]]:
 
 
 _cffi_session = None
+_cffi_proxy_session = None
 
 
 _cffi_lock = threading.Lock()
@@ -373,6 +376,7 @@ _CF_DOMAINS = (
     "desijugar.me",
     "gulabihub.com",
     "mmsmaza.im",
+    "mmsmaza.beauty",
     "x-video.tube",
     "hornysapiens.com",
     "thotchicks.com",
@@ -383,15 +387,23 @@ _ANTIBOT_STATUSES = (403, 429, 503)
 _DEFAULT_CF_BROWSERS = ("chrome131", "chrome136", "chrome124", "chrome120")
 
 
-def get_cffi_session():
-    """Get or create persistent curl_cffi Session safely across worker threads."""
-    global _cffi_session, HAS_CURL_CFFI, cffi_requests
-    if _cffi_session is not None:
+def get_cffi_session(use_proxy: bool = False):
+    """Get or create persistent curl_cffi Session safely (separate direct vs proxy sessions)."""
+    global _cffi_session, _cffi_proxy_session, HAS_CURL_CFFI, cffi_requests
+    if use_proxy:
+        if not SCRAPER_PROXIES:
+            return None
+        if _cffi_proxy_session is not None:
+            return _cffi_proxy_session
+    elif _cffi_session is not None:
         return _cffi_session
 
     with _cffi_lock:
-        if _cffi_session is not None:
+        if use_proxy and _cffi_proxy_session is not None:
+            return _cffi_proxy_session
+        if not use_proxy and _cffi_session is not None:
             return _cffi_session
+
         if not HAS_CURL_CFFI:
             try:
                 from curl_cffi import requests as cffi_req
@@ -402,20 +414,31 @@ def get_cffi_session():
 
         if HAS_CURL_CFFI and cffi_requests is not None:
             try:
-                _cffi_session = cffi_requests.Session(impersonate="chrome120")
-                if PROXIES:
-                    _cffi_session.proxies.update(PROXIES)
-                return _cffi_session
+                target_proxies = SCRAPER_PROXIES if use_proxy else (PROXIES or None)
+                sess = cffi_requests.Session(impersonate="chrome131", proxies=target_proxies)
+                if use_proxy:
+                    _cffi_proxy_session = sess
+                else:
+                    _cffi_session = sess
+                return sess
             except Exception as e:
-                logger.debug(f"Failed to create cffi Session: {e}")
+                logger.debug(f"Failed to create cffi Session (use_proxy={use_proxy}): {e}")
                 return None
     return None
 
 
-def _try_cf_fetch(url: str, fetch_headers: dict, timeout: int, browsers: tuple[str, ...]):
-    """Try Cloudflare-aware transports; return response on success or final fallback status."""
-    session = get_cffi_session()
+def _try_cf_fetch(
+    url: str,
+    fetch_headers: dict,
+    timeout: int,
+    browsers: tuple[str, ...],
+    use_proxy: bool = False,
+):
+    """Try Cloudflare-aware transports; minimize proxy hits when use_proxy=True."""
+    session = get_cffi_session(use_proxy=True) if use_proxy else get_cffi_session()
     last_resp = None
+    active_browsers = browsers[:1] if use_proxy else browsers
+
     if session:
         # Preserve authentic HTTP/2 browser headers from curl_cffi; keep Referer & Accept-Language
         cf_headers = {
@@ -426,7 +449,7 @@ def _try_cf_fetch(url: str, fetch_headers: dict, timeout: int, browsers: tuple[s
             )
         }
         warmed_origin = False
-        for browser in browsers:
+        for browser in active_browsers:
             try:
                 resp = session.get(url, headers=cf_headers, impersonate=browser, timeout=timeout)
                 last_resp = resp
@@ -463,34 +486,35 @@ def _try_cf_fetch(url: str, fetch_headers: dict, timeout: int, browsers: tuple[s
                                         return retry_resp
                             except Exception as warm_err:
                                 logger.debug(f"Session warming error for {origin}: {warm_err}")
-                logger.debug(f"curl_cffi ({browser}) returned status {resp.status_code} for {url}")
+                logger.debug(f"curl_cffi ({browser}, proxy={use_proxy}) returned status {resp.status_code} for {url}")
             except Exception as e:
-                logger.debug(f"curl_cffi ({browser}) note for {url}: {e}")
+                logger.debug(f"curl_cffi ({browser}, proxy={use_proxy}) note for {url}: {e}")
 
-    if HAS_CLOUDSCRAPER:
+    if HAS_CLOUDSCRAPER and (not use_proxy or last_resp is None):
         try:
             scraper_inst = cloudscraper.create_scraper()
+            target_proxies = SCRAPER_PROXIES if use_proxy else (PROXIES if PROXIES else None)
             resp = scraper_inst.get(
                 url,
                 timeout=timeout,
                 headers=fetch_headers,
-                proxies=PROXIES if PROXIES else None,
+                proxies=target_proxies,
             )
             if resp.status_code < 400 or resp.status_code in (400, 404, 410):
                 return resp
             if last_resp is None:
                 last_resp = resp
         except Exception as e:
-            logger.debug(f"cloudscraper fetch note for {url}: {e}")
+            logger.debug(f"cloudscraper fetch note (proxy={use_proxy}) for {url}: {e}")
     return last_resp
 
 
-def _fetch_url(url: str, timeout: int = REQUEST_TIMEOUT):
+def _fetch_url(url: str, timeout: int = REQUEST_TIMEOUT, allow_proxy: bool = True):
     """
-    Intelligent multi-tier HTTP fetcher:
-    - Uses persistent curl_cffi (rotating modern Chrome TLS profiles) & cloudscraper for CF targets.
-    - Immediately surfaces definitive 4xx misses (404/410) without slow fallback loops.
-    - Uses connection-pooled requests.Session with anti-bot upgrade on 403/429/503.
+    Intelligent multi-tier HTTP fetcher (Direct-First, Proxy-Fallback Only):
+    - Tries direct curl_cffi / requests.Session first (0 proxy bandwidth for working sites).
+    - Immediately surfaces definitive 4xx misses (404/410) without slow or proxy retries.
+    - Falls back to SCRAPER_PROXIES ONLY when direct is blocked by anti-bot (403/429/503) or CF error.
     """
     is_cf_target = any(d in url.lower() for d in _CF_DOMAINS)
 
@@ -500,28 +524,47 @@ def _fetch_url(url: str, timeout: int = REQUEST_TIMEOUT):
         fetch_headers["Referer"] = domain_match.group(0) + "/"
 
     if is_cf_target:
-        cf_resp = _try_cf_fetch(url, fetch_headers, timeout, _DEFAULT_CF_BROWSERS)
+        cf_resp = _try_cf_fetch(url, fetch_headers, timeout, _DEFAULT_CF_BROWSERS, use_proxy=False)
         if cf_resp is not None:
             if cf_resp.status_code < 400:
                 return cf_resp
             if cf_resp.status_code in (400, 404, 410):
                 cf_resp.raise_for_status()
-            # Try direct session fallback once in case CF session had stale/IP-mismatched state
+            # Direct plain requests fallback (still 0 proxy cost)
             try:
                 plain_resp = _session.get(url, headers=fetch_headers, timeout=timeout)
                 if plain_resp.status_code < 400:
                     return plain_resp
             except Exception:
                 pass
+            # Direct was blocked by Cloudflare/anti-bot -> single proxy retry if configured
+            if allow_proxy and SCRAPER_PROXIES and cf_resp.status_code in _ANTIBOT_STATUSES:
+                proxy_resp = _try_cf_fetch(url, fetch_headers, timeout, _DEFAULT_CF_BROWSERS, use_proxy=True)
+                if proxy_resp is not None and proxy_resp.status_code < 400:
+                    return proxy_resp
+                if proxy_resp is not None:
+                    proxy_resp.raise_for_status()
             cf_resp.raise_for_status()
+
+        if allow_proxy and SCRAPER_PROXIES:
+            proxy_resp = _try_cf_fetch(url, fetch_headers, timeout, _DEFAULT_CF_BROWSERS, use_proxy=True)
+            if proxy_resp is not None:
+                if proxy_resp.status_code < 400:
+                    return proxy_resp
+                proxy_resp.raise_for_status()
+
         if HAS_CURL_CFFI:
             raise RuntimeError(f"Cloudflare transport could not retrieve {url}")
 
     resp = _session.get(url, headers=fetch_headers, timeout=timeout)
     if resp.status_code in _ANTIBOT_STATUSES:
-        cf_resp = _try_cf_fetch(url, fetch_headers, timeout, _DEFAULT_CF_BROWSERS)
+        cf_resp = _try_cf_fetch(url, fetch_headers, timeout, _DEFAULT_CF_BROWSERS, use_proxy=False)
         if cf_resp is not None and cf_resp.status_code < 400:
             return cf_resp
+        if allow_proxy and SCRAPER_PROXIES:
+            proxy_resp = _try_cf_fetch(url, fetch_headers, timeout, _DEFAULT_CF_BROWSERS, use_proxy=True)
+            if proxy_resp is not None and proxy_resp.status_code < 400:
+                return proxy_resp
 
     resp.raise_for_status()
     return resp
@@ -1244,11 +1287,11 @@ def _resolve_image_viewer_url(viewer_url: str, html_text: str) -> str | None:
 
 
 def download_image_bytes(image_url: str) -> bytes | None:
-    """Download image into memory using intelligent multi-tier fetcher."""
+    """Download image into memory directly (never spending residential proxy bandwidth on media bytes)."""
     if not image_url or not isinstance(image_url, str):
         return None
     try:
-        resp = _fetch_url(image_url, timeout=12)
+        resp = _fetch_url(image_url, timeout=12, allow_proxy=False)
         if resp.status_code != 200 or not resp.content:
             return None
 
@@ -1263,7 +1306,7 @@ def download_image_bytes(image_url: str) -> bytes | None:
         if "text/html" in content_type or resp.content[:1] == b"<":
             direct_img_url = _resolve_image_viewer_url(image_url, resp.text)
             if direct_img_url and direct_img_url != image_url:
-                direct_resp = _fetch_url(direct_img_url, timeout=12)
+                direct_resp = _fetch_url(direct_img_url, timeout=12, allow_proxy=False)
                 if direct_resp.status_code == 200 and is_valid_image_bytes(direct_resp.content):
                     if is_valid_thumbnail_image(direct_resp.content):
                         return optimize_image_for_telegram(direct_resp.content)

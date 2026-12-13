@@ -476,7 +476,15 @@ def _collect_items_for_url(feed: SiteFeedConfig, src_url: str | None = None) -> 
 
 async def poll_site_feed(bot, group_id: int, feed: SiteFeedConfig) -> bool:
     """Poll one site (global, watchlist models, or selected forums) and deliver new posts. Returns True on state change."""
-    sources = db.get_feed_sources(feed.site_key)
+    raw_sources = db.get_feed_sources(feed.site_key)
+    sources = []
+    for s in raw_sources:
+        detected = detect_feed_source_from_url(s["source_url"])
+        if detected and detected[0] != feed.site_key:
+            # Reassign mismatched source URL (e.g. hornysapiens.com under xvideo) cleanly
+            db.add_feed_source(detected[0], s["source_url"], label=s.get("label") or detected[2], source_type=detected[1])
+            continue
+        sources.append(s)
 
     # High-volume sites stay silent until user adds specific watched models/sources
     if feed.feed_mode == "watchlist_only" and not sources and feed.fetch_latest is None:

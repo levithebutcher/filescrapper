@@ -464,14 +464,13 @@ async def handle_watchlist_callback(data: str, update: Update, context: ContextT
             await query.edit_message_text("⚠️ Model link expired. Please run /watch again.")
             return True
 
-        label = (cand or {}).get("name")
-        if not label:
-            parsed = detect_feed_source_from_url(model_url)
-            label = parsed[2] if parsed else model_url.rstrip("/").split("/")[-1]
+        parsed = detect_feed_source_from_url(model_url)
+        actual_site = parsed[0] if parsed else site_key
+        label = (cand or {}).get("name") or (parsed[2] if parsed else model_url.rstrip("/").split("/")[-1])
 
-        db.add_feed_source(site_key, model_url, label=label, source_type="model")
+        db.add_feed_source(actual_site, model_url, label=label, source_type="model")
         await _sync_pinned_best_effort(context.bot)
-        site_label = WATCH_SITES.get(site_key, (site_key, "model"))[0]
+        site_label = WATCH_SITES.get(actual_site, (actual_site, "model"))[0]
         await query.edit_message_text(
             f"✅ <b>Model Added!</b>\n\n"
             f"📌 <b>Model:</b> {html.escape(label)}\n"

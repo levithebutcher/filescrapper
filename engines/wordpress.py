@@ -30,7 +30,7 @@ def is_wp_locker_url(url: str) -> bool:
     if not url or not isinstance(url, str):
         return False
     u = url.lower()
-    return any(dom in u for dom in ["omaal63.net", "desijugar.me", "gulabihub.com", "mmsmaza.im"])
+    return any(dom in u for dom in ["omaal63.net", "desijugar.me", "gulabihub.com", "mmsmaza.im", "mmsmaza.beauty"])
 
 
 is_wp_url = is_wp_locker_url
@@ -270,7 +270,7 @@ def get_wp_categories(site_key: str) -> list[dict]:
 class WordPressLockerEngine(BaseEngine):
     """WordPress Locker & Tube Engine."""
     name: str = "WordPressLocker"
-    domains: list[str] = ["omaal63.net", "desijugar.me", "gulabihub.com", "mmsmaza.im"]
+    domains: list[str] = ["omaal63.net", "desijugar.me", "gulabihub.com", "mmsmaza.im", "mmsmaza.beauty"]
     supported_sorts: dict[UniversalSort, str] = {
         UniversalSort.NEWEST: "date",
     }

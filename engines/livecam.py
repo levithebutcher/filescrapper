@@ -445,55 +445,58 @@ def format_livecam_card(details: dict, link_mode: str = "streaming") -> str:
 
 
 def _search_livecam_via_post(query: str) -> tuple[BeautifulSoup | None, str | None]:
-    """Fallback search by submitting native LiveCamRips search form with CSRF token."""
-    session = get_cffi_session()
-    for domain in ("livecamrips.to", "livecamrips.com"):
-        headers = {
-            "Referer": f"https://{domain}/",
-            "Origin": f"https://{domain}",
-        }
-        try:
-            token = None
-            if session:
-                for browser in ("chrome131", "chrome124", "chrome120"):
+    """Fallback search by submitting native LiveCamRips search form with CSRF token (direct first, proxy fallback)."""
+    for use_proxy, browsers in ((False, ("chrome131", "chrome124", "chrome120")), (True, ("chrome131",))):
+        session = get_cffi_session(use_proxy=True) if use_proxy else get_cffi_session()
+        if session is None:
+            if not use_proxy:
+                # Direct requests.Session fallback when curl_cffi is unavailable
+                for domain in ("livecamrips.to", "livecamrips.com"):
+                    headers = {"Referer": f"https://{domain}/", "Origin": f"https://{domain}"}
                     try:
-                        home_resp = session.get(
-                            f"https://{domain}/",
-                            impersonate=browser,
-                            timeout=REQUEST_TIMEOUT,
-                        )
-                        if home_resp.status_code < 400:
-                            home_soup = BeautifulSoup(home_resp.text, "html.parser")
-                            token_input = home_soup.find("input", attrs={"name": "_token"})
-                            if token_input:
-                                token = token_input.get("value")
-                        data = {"search": query}
-                        if token:
-                            data["_token"] = token
-                        resp = session.post(
+                        resp = _session.post(
                             f"https://{domain}/search",
-                            data=data,
+                            data={"search": query},
                             headers=headers,
-                            impersonate=browser,
                             allow_redirects=True,
                             timeout=REQUEST_TIMEOUT,
                         )
                         if resp.status_code < 400:
                             return BeautifulSoup(resp.text, "html.parser"), str(resp.url)
                     except Exception as e:
-                        logger.debug(f"Direct session POST note ({browser}) for {domain}: {e}")
-            else:
-                resp = _session.post(
-                    f"https://{domain}/search",
-                    data={"search": query},
-                    headers=headers,
-                    allow_redirects=True,
-                    timeout=REQUEST_TIMEOUT,
-                )
-                if resp.status_code < 400:
-                    return BeautifulSoup(resp.text, "html.parser"), str(resp.url)
-        except Exception as e:
-            logger.debug(f"LiveCam POST search fallback failed for {domain} and '{query}': {e}")
+                        logger.debug(f"LiveCam POST search fallback failed for {domain} and '{query}': {e}")
+            continue
+
+        for domain in ("livecamrips.to", "livecamrips.com"):
+            headers = {"Referer": f"https://{domain}/", "Origin": f"https://{domain}"}
+            token = None
+            for browser in browsers:
+                try:
+                    home_resp = session.get(
+                        f"https://{domain}/",
+                        impersonate=browser,
+                        timeout=REQUEST_TIMEOUT,
+                    )
+                    if home_resp.status_code < 400:
+                        home_soup = BeautifulSoup(home_resp.text, "html.parser")
+                        token_input = home_soup.find("input", attrs={"name": "_token"})
+                        if token_input:
+                            token = token_input.get("value")
+                    data = {"search": query}
+                    if token:
+                        data["_token"] = token
+                    resp = session.post(
+                        f"https://{domain}/search",
+                        data=data,
+                        headers=headers,
+                        impersonate=browser,
+                        allow_redirects=True,
+                        timeout=REQUEST_TIMEOUT,
+                    )
+                    if resp.status_code < 400:
+                        return BeautifulSoup(resp.text, "html.parser"), str(resp.url)
+                except Exception as e:
+                    logger.debug(f"Direct session POST note ({browser}, proxy={use_proxy}) for {domain}: {e}")
     return None, None
 
 

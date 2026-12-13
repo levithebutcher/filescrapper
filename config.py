@@ -134,10 +134,21 @@ DEFAULT_LIVECAM_LINK_MODE = os.getenv("DEFAULT_LIVECAM_LINK_MODE", "streaming").
 DEFAULT_SEARCH_MODE = os.getenv("SEARCH_MODE", "model").strip().lower()
 
 # Proxy configuration
+# NOTE: Set SCRAPER_PROXY on Render so Telegram Bot API (httpx) stays direct (0 proxy bandwidth)
+# and only Cloudflare-blocked scraper requests fall back to the residential proxy.
 HTTP_PROXY = os.getenv("HTTP_PROXY", "").strip()
 HTTPS_PROXY = os.getenv("HTTPS_PROXY", "").strip()
+SCRAPER_PROXY = os.getenv("SCRAPER_PROXY", "").strip()
+
 PROXIES = {}
 if HTTP_PROXY:
     PROXIES["http"] = HTTP_PROXY
 if HTTPS_PROXY:
     PROXIES["https"] = HTTPS_PROXY
+
+SCRAPER_PROXIES = {}
+if SCRAPER_PROXY:
+    SCRAPER_PROXIES["http"] = SCRAPER_PROXY
+    SCRAPER_PROXIES["https"] = SCRAPER_PROXY
+elif PROXIES:
+    SCRAPER_PROXIES = dict(PROXIES)
