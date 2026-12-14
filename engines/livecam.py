@@ -14,6 +14,7 @@ from bs4 import BeautifulSoup
 
 from engines.base import (
     BaseEngine,
+    IST_TZ,
     UniversalSort,
     REQUEST_TIMEOUT,
     _fetch_soup,
@@ -92,28 +93,27 @@ def format_livecam_date(date_str: str | None) -> str:
 
 
 def is_livecam_today(date_str: str | None) -> bool:
-    """Check if LiveCamRips date falls within today (UTC or IST)."""
+    """Check if LiveCamRips UTC timestamp falls within today in IST."""
     if not date_str:
         return False
     try:
-        dt = datetime.strptime(date_str.strip(), "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
-        now_utc = datetime.now(timezone.utc)
-        now_ist = now_utc.astimezone(timezone(timedelta(hours=5, minutes=30)))
-        return dt.date() == now_utc.date() or dt.date() == now_ist.date()
+        dt_utc = datetime.strptime(date_str.strip(), "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+        dt_ist = dt_utc.astimezone(IST_TZ)
+        now_ist = datetime.now(timezone.utc).astimezone(IST_TZ)
+        return dt_ist.date() == now_ist.date()
     except Exception:
         return False
 
 
 def is_livecam_older_than_today(date_str: str | None) -> bool:
-    """Check if LiveCamRips date is older than today across timezones."""
+    """Check if LiveCamRips UTC timestamp is strictly older than today in IST."""
     if not date_str:
         return False
     try:
-        dt = datetime.strptime(date_str.strip(), "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
-        now_utc = datetime.now(timezone.utc)
-        now_ist = now_utc.astimezone(timezone(timedelta(hours=5, minutes=30)))
-        min_today_date = min(now_utc.date(), now_ist.date())
-        return dt.date() < min_today_date
+        dt_utc = datetime.strptime(date_str.strip(), "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+        dt_ist = dt_utc.astimezone(IST_TZ)
+        now_ist = datetime.now(timezone.utc).astimezone(IST_TZ)
+        return dt_ist.date() < now_ist.date()
     except Exception:
         return False
 

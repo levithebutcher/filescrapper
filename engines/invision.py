@@ -146,13 +146,19 @@ def _extract_topics_from_soup(
             post_date_raw = time_elem.get("datetime") or time_elem.get("title")
             post_date_text = time_elem.get_text(strip=True)
 
-        # Isolate author text so replies don't pollute the creation date
-        last_poster = row.find(class_=re.compile(r"ipsDataItem_lastPoster", re.I))
-        if last_poster:
-            lp_text = last_poster.get_text(" ", strip=True)
-            full_row_text = row.get_text(" ", strip=True).replace(lp_text, "").strip()
+        # Isolate author date context so replies and topic titles don't pollute date matching
+        if author_meta:
+            full_row_text = author_meta.get_text(" ", strip=True)
         else:
-            full_row_text = row.get_text(" ", strip=True)
+            last_poster = row.find(class_=re.compile(r"ipsDataItem_lastPoster", re.I))
+            raw_row_txt = row.get_text(" ", strip=True)
+            if last_poster:
+                lp_text = last_poster.get_text(" ", strip=True)
+                raw_row_txt = raw_row_txt.replace(lp_text, "").strip()
+            t_txt = link_elem.get_text(" ", strip=True)
+            if t_txt:
+                raw_row_txt = raw_row_txt.replace(t_txt, "").strip()
+            full_row_text = raw_row_txt
 
         if active_date_filter:
             is_match, is_definitely_older = check_date_filter_match(

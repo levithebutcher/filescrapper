@@ -585,6 +585,74 @@ class TestRssPollerAndTopicRouting(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(ran)
             mock_poll_site.assert_not_called()
 
+    async def test_poll_forum_feeds_sends_general_cycle_notification(self):
+        import db
+        from handlers.rss_poller import SiteFeedConfig, poll_forum_feeds
+
+        fresh_iso = (datetime.now(timezone.utc) - timedelta(minutes=8)).isoformat()
+        db.set_site_topic("dropmms", -1005985055443, "DropMMS", 4)
+        db.mark_post_seen("https://dropmms.com/topic/1-old/", "Old", site_key="dropmms")
+
+        feeds = [
+            SiteFeedConfig(
+                site_key="dropmms",
+                topic_name="DropMMS",
+                fetch_latest=lambda: [{"title": "Fresh Drop", "url": "https://dropmms.com/topic/2-fresh/", "date": fresh_iso}],
+                fetch_details=lambda u: {"title": "Fresh Drop", "post_url": u, "site": "invision", "date": fresh_iso},
+            ),
+            SiteFeedConfig(
+                site_key="leakedzone",
+                topic_name="LeakedZone",
+                feed_mode="watchlist_only",
+            ),
+            SiteFeedConfig(
+                site_key="omaal63",
+                topic_name="Omaal63",
+                fetch_latest=lambda: (_ for _ in ()).throw(RuntimeError("HTTP 403")),
+                fetch_details=lambda u: {},
+            ),
+        ]
+
+        bot = MagicMock()
+        bot.send_message = AsyncMock(return_value=MagicMock(message_id=900))
+        bot.edit_message_text = AsyncMock()
+        bot.pin_chat_message = AsyncMock()
+        bot.get_chat = AsyncMock(return_value=MagicMock(pinned_message=None))
+
+        with patch("handlers.rss_poller.get_active_site_feeds", return_value=feeds), \
+             patch("handlers.rss_poller.send_post_card", new_callable=AsyncMock), \
+             patch("handlers.rss_poller.sync_state_to_pinned", new_callable=AsyncMock), \
+             patch("handlers.rss_poller.asyncio.sleep", new_callable=AsyncMock):
+            changed = await poll_forum_feeds(bot, -1005985055443, ignore_cooldown=True)
+            self.assertTrue(changed)
+            bot.send_message.assert_awaited_once()
+            kwargs = bot.send_message.await_args.kwargs
+            self.assertEqual(kwargs["chat_id"], -1005985055443)
+            self.assertNotIn("message_thread_id", kwargs)
+            self.assertFalse(kwargs["disable_notification"])
+            self.assertIn("Auto-Feed Cycle Complete", kwargs["text"])
+            self.assertIn("DropMMS:</b> +1", kwargs["text"])
+            self.assertIn("Omaal63", kwargs["text"])
+            self.assertIn("1 watchlist-only site(s) idle", kwargs["text"])
+
+            # Quiet 0-new cycle sends silent notification to General topic
+            bot.send_message.reset_mock()
+            feeds_quiet = [
+                SiteFeedConfig(
+                    site_key="dropmms",
+                    topic_name="DropMMS",
+                    fetch_latest=lambda: [{"title": "Fresh Drop", "url": "https://dropmms.com/topic/2-fresh/", "date": fresh_iso}],
+                    fetch_details=lambda u: {"title": "Fresh Drop", "post_url": u, "site": "invision", "date": fresh_iso},
+                ),
+            ]
+            with patch("handlers.rss_poller.get_active_site_feeds", return_value=feeds_quiet):
+                changed_quiet = await poll_forum_feeds(bot, -1005985055443, ignore_cooldown=True)
+                self.assertFalse(changed_quiet)
+                bot.send_message.assert_awaited_once()
+                q_kwargs = bot.send_message.await_args.kwargs
+                self.assertTrue(q_kwargs["disable_notification"])
+                self.assertIn("No new posts within", q_kwargs["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

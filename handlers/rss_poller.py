@@ -7,12 +7,13 @@ and backs up topics, seen URLs, and watchlist sources to a pinned message.
 """
 
 import re
+import html
 import json
 import time
 import logging
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 from urllib.parse import urlparse
 
@@ -30,7 +31,7 @@ from config import (
     FEED_WATCHLIST,
     POST_SEND_DELAY,
 )
-from engines.base import IST_TZ, parse_to_ist
+from engines.base import IST_TZ, format_date_ist, parse_to_ist
 from handlers.delivery import send_post_card, send_livecam_card
 from engines.invision import (
     get_forum_topics,
@@ -539,8 +540,23 @@ def _evaluate_post_freshness(
     return (False, False, f"future timestamp ({int(age_mins)}m)")
 
 
-async def poll_site_feed(bot, group_id: int, feed: SiteFeedConfig) -> bool:
+async def poll_site_feed(
+    bot,
+    group_id: int,
+    feed: SiteFeedConfig,
+    stats_out: dict | None = None,
+) -> bool:
     """Poll one site (global, watchlist models, or selected forums), enforcing 1-hour freshness."""
+    stat = stats_out if stats_out is not None else {}
+    stat.update({
+        "site_key": feed.site_key,
+        "topic_name": feed.topic_name,
+        "posted": 0,
+        "skipped_old": 0,
+        "errors": 0,
+        "status": "ok",
+    })
+
     raw_sources = db.get_feed_sources(feed.site_key)
     sources = []
     for s in raw_sources:
@@ -553,6 +569,7 @@ async def poll_site_feed(bot, group_id: int, feed: SiteFeedConfig) -> bool:
 
     # High-volume sites stay silent until user adds specific watched models/sources
     if feed.feed_mode == "watchlist_only" and not sources and feed.fetch_latest is None:
+        stat["status"] = "watchlist_empty"
         return False
 
     if sources and feed.fetch_url_items:
@@ -562,6 +579,7 @@ async def poll_site_feed(bot, group_id: int, feed: SiteFeedConfig) -> bool:
     elif feed.fetch_latest is not None:
         poll_targets = [None]
     else:
+        stat["status"] = "watchlist_empty"
         return False
 
     state_changed = False
@@ -577,6 +595,7 @@ async def poll_site_feed(bot, group_id: int, feed: SiteFeedConfig) -> bool:
         try:
             items = await asyncio.to_thread(_collect_items_for_url, feed, src_url)
         except Exception as e:
+            stat["errors"] += 1
             logger.warning(f"RSS poll fetch failed for {feed.site_key} ({src_url or 'default'}): {e}")
             continue
 
@@ -629,6 +648,7 @@ async def poll_site_feed(bot, group_id: int, feed: SiteFeedConfig) -> bool:
 
         if old_to_mark:
             db.bulk_mark_posts_seen(old_to_mark, site_key=feed.site_key)
+            stat["skipped_old"] += len(old_to_mark)
             state_changed = True
 
         if not fresh_unseen:
@@ -647,6 +667,8 @@ async def poll_site_feed(bot, group_id: int, feed: SiteFeedConfig) -> bool:
         candidates.extend(selected)
 
     if not candidates:
+        if stat["errors"] >= len(poll_targets):
+            stat["status"] = "error"
         return state_changed
 
     candidates = candidates[:max_per_cycle]
@@ -672,13 +694,17 @@ async def poll_site_feed(bot, group_id: int, feed: SiteFeedConfig) -> bool:
             if not is_fresh:
                 logger.info("⏭️ Skipped older %s post (%s): %s", feed.site_key, reason, post_url)
                 db.mark_post_seen(post_url, details.get("title", it.get("title", "")), site_key=feed.site_key)
+                stat["skipped_old"] += 1
                 state_changed = True
                 continue
             verified_batch.append((it, details, reason))
         except Exception as err:
+            stat["errors"] += 1
             logger.warning(f"RSS detail fetch error ({feed.site_key} -> {post_url}): {err}")
 
     if not verified_batch:
+        if stat["errors"] > 0 and stat["posted"] == 0:
+            stat["status"] = "error"
         return state_changed
 
     try:
@@ -686,6 +712,8 @@ async def poll_site_feed(bot, group_id: int, feed: SiteFeedConfig) -> bool:
         if created_new:
             state_changed = True
     except Exception as e:
+        stat["errors"] += 1
+        stat["status"] = "error"
         logger.warning(f"Could not ensure topic for {feed.site_key} in {group_id}: {e}")
         return state_changed
 
@@ -716,12 +744,84 @@ async def poll_site_feed(bot, group_id: int, feed: SiteFeedConfig) -> bool:
                     raise
             logger.info("✅ Posted %s update (%s) to topic %s: %s", feed.site_key, age_reason, thread_id, post_url)
             db.mark_post_seen(post_url, details.get("title", it.get("title", "")), site_key=feed.site_key)
+            stat["posted"] += 1
             state_changed = True
             await asyncio.sleep(POST_SEND_DELAY)
         except Exception as err:
+            stat["errors"] += 1
             logger.warning(f"RSS item delivery error ({feed.site_key} -> {post_url}): {err}")
 
     return state_changed
+
+
+def _format_cycle_notification(
+    site_stats: list[dict],
+    duration_secs: float,
+    completed_ist: datetime | None = None,
+) -> tuple[str, int]:
+    """Build a concise HTML summary notification for the Forum Group's General topic."""
+    now_ist = completed_ist or datetime.now(timezone.utc).astimezone(IST_TZ)
+    time_str = format_date_ist(now_ist, include_time=True) or now_ist.strftime("%d %b %Y, %I:%M %p IST")
+    next_ist = now_ist + timedelta(seconds=max(60, FEED_CHECK_INTERVAL))
+    next_str = next_ist.strftime("%I:%M %p IST").lstrip("0")
+    interval_mins = max(1, int(round(FEED_CHECK_INTERVAL / 60)))
+    interval_label = f"{interval_mins // 60}h" if interval_mins % 60 == 0 else f"{interval_mins}m"
+
+    secs = max(0, int(round(duration_secs)))
+    dur_str = f"{secs // 60}m {secs % 60}s" if secs >= 60 else f"{secs}s"
+
+    active_sites = [s for s in site_stats if s.get("status") != "watchlist_empty"]
+    idle_sites = [s for s in site_stats if s.get("status") == "watchlist_empty"]
+    posted_sites = [s for s in active_sites if s.get("posted", 0) > 0]
+    errored_sites = [s for s in active_sites if s.get("status") == "error"]
+    total_posted = sum(int(s.get("posted", 0)) for s in active_sites)
+
+    lines = [
+        "🔔 <b>Auto-Feed Cycle Complete</b>",
+        f"🕒 <b>Time:</b> {html.escape(time_str)}  •  ⏱️ <b>Took:</b> {dur_str}",
+        f"📊 <b>Checked:</b> {len(active_sites)} sites  •  ✅ <b>New Posts:</b> {total_posted}",
+    ]
+
+    if posted_sites:
+        lines.append("\n📥 <b>Delivered To Topics:</b>")
+        for s in posted_sites:
+            lines.append(f"• <b>{html.escape(s['topic_name'])}:</b> +{int(s['posted'])}")
+    else:
+        lines.append(f"\nℹ️ <i>No new posts within the {FEED_MAX_POST_AGE_MINUTES}m window.</i>")
+
+    if errored_sites:
+        err_names = ", ".join(html.escape(s["topic_name"]) for s in errored_sites[:6])
+        if len(errored_sites) > 6:
+            err_names += f" (+{len(errored_sites) - 6} more)"
+        lines.append(f"⚠️ <b>Fetch Issues ({len(errored_sites)}):</b> {err_names}")
+
+    if idle_sites:
+        lines.append(f"💤 <i>{len(idle_sites)} watchlist-only site(s) idle (add model URLs via /rss_add)</i>")
+
+    lines.append(f"\n⏭️ <b>Next Check:</b> ~{html.escape(next_str)} ({interval_label} interval)")
+    return "\n".join(lines), total_posted
+
+
+async def _send_general_cycle_notification(
+    bot,
+    group_id: int,
+    site_stats: list[dict],
+    duration_secs: float,
+) -> bool:
+    """Send completion summary notification to the Forum Group's General topic."""
+    text, total_posted = _format_cycle_notification(site_stats, duration_secs)
+    try:
+        await bot.send_message(
+            chat_id=group_id,
+            text=text,
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+            disable_notification=(total_posted == 0),
+        )
+        return True
+    except Exception as e:
+        logger.warning(f"Failed to send General topic cycle notification in {group_id}: {e}")
+        return False
 
 
 async def poll_forum_feeds(bot, group_id: int | None = None, ignore_cooldown: bool = False) -> bool:
@@ -751,16 +851,31 @@ async def poll_forum_feeds(bot, group_id: int | None = None, ignore_cooldown: bo
             )
             return False
 
+    started_at = time.time()
     any_changed = False
+    site_stats: list[dict] = []
+
     for feed in get_active_site_feeds():
+        stat: dict = {
+            "site_key": feed.site_key,
+            "topic_name": feed.topic_name,
+            "posted": 0,
+            "skipped_old": 0,
+            "errors": 0,
+            "status": "ok",
+        }
         try:
-            changed = await poll_site_feed(bot, target_group, feed)
+            changed = await poll_site_feed(bot, target_group, feed, stats_out=stat)
             if changed:
                 any_changed = True
         except Exception as e:
+            stat["errors"] += 1
+            stat["status"] = "error"
             logger.warning(f"RSS site cycle failed ({feed.site_key}): {e}")
+        site_stats.append(stat)
 
     db.set_setting(f"last_poll_{target_group}", str(int(time.time())))
     if any_changed:
         await sync_state_to_pinned(bot, target_group)
+    await _send_general_cycle_notification(bot, target_group, site_stats, time.time() - started_at)
     return any_changed

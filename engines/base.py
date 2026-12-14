@@ -979,24 +979,28 @@ def check_date_filter_match(
 
     tt = str(time_text or "").strip().lower()
     fr = str(full_row_text or "").strip().lower()
-    combined_text = f"{tt} {fr}".strip()
+    dt_ist = parse_to_ist(date_str)
+
+    # Prefer isolated <time> text (`tt`) so words in topic titles (e.g. "2 Days", "Yesterday", "18 y")
+    # never poison date matching; only inspect full_row_text when neither `tt` nor machine ISO exists.
+    rel_text = tt if tt else ("" if dt_ist else fr)
 
     # Rule 1: Explicit relative date text saying 'yesterday' or days/weeks/months ago rejects 'today'
-    if date_filter == "today":
-        if re.search(r"\byesterday\b", combined_text):
-            return False, True
-        if re.search(r"\b\d+\s*(?:d|day|days|w|wk|weeks|mo|month|months|y|yr|years)\b", combined_text):
-            return False, True
+    if rel_text:
+        if date_filter == "today":
+            if re.search(r"\byesterday\b", rel_text):
+                return False, True
+            if re.search(r"\b\d+\s*(?:d|day|days|w|wk|weeks|mo|month|months|y|yr|years)\b", rel_text):
+                return False, True
 
-    elif date_filter in ["yesterday", "2days"]:
-        m_day = re.search(r"\b(\d+)\s*(?:d|day|days)\b", combined_text)
-        if m_day and int(m_day.group(1)) >= 2:
-            return False, True
-        if re.search(r"\b\d+\s*(?:w|wk|weeks|mo|month|months|y|yr|years)\b", combined_text):
-            return False, True
+        elif date_filter in ["yesterday", "2days"]:
+            m_day = re.search(r"\b(\d+)\s*(?:d|day|days)\b", rel_text)
+            if m_day and int(m_day.group(1)) >= 2:
+                return False, True
+            if re.search(r"\b\d+\s*(?:w|wk|weeks|mo|month|months|y|yr|years)\b", rel_text):
+                return False, True
 
-    # Rule 2: Authoritative machine ISO from <time datetime="..."> takes priority!
-    dt_ist = parse_to_ist(date_str)
+    # Rule 2: Authoritative machine ISO from <time datetime="..."> converted to IST takes priority
     if dt_ist:
         post_date = dt_ist.date()
         if date_filter == "today":
@@ -1014,10 +1018,10 @@ def check_date_filter_match(
 
     # Rule 3: If machine ISO is absent, check relative text & author context
     if date_filter == "today":
-        if any(w in combined_text for w in ["today", "just now", "moment"]):
+        if any(w in rel_text for w in ["today", "just now", "moment"]):
             return True, False
 
-        m_hr = re.search(r"\b(\d+)\s*(?:h|hr|hrs|hour|hours)\b", combined_text)
+        m_hr = re.search(r"\b(\d+)\s*(?:h|hr|hrs|hour|hours)\b", rel_text)
         if m_hr:
             hrs = int(m_hr.group(1))
             hrs_today = now_ist.hour + (now_ist.minute / 60.0) + 0.5
@@ -1026,15 +1030,15 @@ def check_date_filter_match(
             else:
                 return False, True
 
-        if re.search(r"\b\d+\s*(?:m|min|mins|minute|minutes|s|sec|secs)\b", combined_text):
+        if re.search(r"\b\d+\s*(?:m|min|mins|minute|minutes|s|sec|secs)\b", rel_text):
             return True, False
 
     elif date_filter in ["yesterday", "2days"]:
-        if any(w in combined_text for w in ["yesterday", "today", "just now", "moment"]):
+        if any(w in rel_text for w in ["yesterday", "today", "just now", "moment"]):
             return True, False
-        if re.search(r"\b\d+\s*(?:m|min|mins|minute|minutes|s|sec|secs)\b", combined_text):
+        if re.search(r"\b\d+\s*(?:m|min|mins|minute|minutes|s|sec|secs)\b", rel_text):
             return True, False
-        m_hr = re.search(r"\b(\d+)\s*(?:h|hr|hrs|hour|hours)\b", combined_text)
+        m_hr = re.search(r"\b(\d+)\s*(?:h|hr|hrs|hour|hours)\b", rel_text)
         if m_hr:
             hrs = int(m_hr.group(1))
             if hrs <= 48:
@@ -1053,20 +1057,20 @@ def check_date_filter_match(
                 return (True, False) if rel_date >= yesterday_ist else (False, True)
 
     # Rule 4: Explicit calendar dates in relative text
-    if date_filter == "today" and combined_text:
+    if date_filter == "today" and rel_text:
         today_days = {str(now_ist.day), f"{now_ist.day:02d}", str(now_utc.day), f"{now_utc.day:02d}"}
         today_months = {
             now_ist.strftime("%b").lower(), now_ist.strftime("%B").lower(),
             now_utc.strftime("%b").lower(), now_utc.strftime("%B").lower()
         }
         for m in today_months:
-            if m in combined_text:
+            if m in rel_text:
                 for d in today_days:
-                    if re.search(rf"\b{d}\b", combined_text):
+                    if re.search(rf"\b{d}\b", rel_text):
                         return True, False
                 return False, True
         all_months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
-        if any(m in combined_text for m in all_months):
+        if any(m in rel_text for m in all_months):
             return False, True
 
     return False, False

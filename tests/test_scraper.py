@@ -1166,6 +1166,63 @@ class TestScraper(unittest.TestCase):
             "https://site.com/image.png"
         )
 
+    @patch("scraper._fetch_soup")
+    def test_check_date_filter_match_ignores_title_keywords(self, mock_fetch_soup):
+        """Topic title tokens like 'Yesterday', '2 Days', or '18 y' must not reject today's ISO posts."""
+        from datetime import datetime, timezone
+        from scraper import check_date_filter_match, get_forum_topics, IST_TZ
+
+        now_ist = datetime.now(timezone.utc).astimezone(IST_TZ)
+        today_start_utc = now_ist.replace(hour=0, minute=10, second=0, microsecond=0).astimezone(timezone.utc)
+        today_iso = today_start_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        is_match, is_older = check_date_filter_match(
+            today_iso,
+            "8 hours ago",
+            date_filter="today",
+            full_row_text="Desi Couple Yesterday Night 2 Days Trip 18 y By User, 8 hours ago in Forum",
+        )
+        self.assertTrue(is_match)
+        self.assertFalse(is_older)
+
+        html = f"""
+        <html><body>
+            <li class="ipsDataItem ipsDataItem_responsivePhoto">
+                <div class="ipsDataItem_main">
+                    <h4 class="ipsDataItem_title ipsType_break">
+                        <a href="https://dropmms.com/topic/411088-yesterday-2-days-18-y/">Yesterday 2 Days Trip 18 y Video</a>
+                    </h4>
+                    <div class="ipsDataItem_meta">
+                        <span class="ipsType_light"><time datetime="{today_iso}" title="12/13/2026 06:40 PM">8 hours ago</time></span>
+                    </div>
+                </div>
+            </li>
+        </body></html>
+        """
+        mock_fetch_soup.return_value = BeautifulSoup(html, "html.parser")
+        topics = get_forum_topics("https://dropmms.com/forum/2-desi/", limit=10, date_filter="today")
+        self.assertEqual(len(topics), 1)
+        self.assertEqual(topics[0]["url"], "https://dropmms.com/topic/411088-yesterday-2-days-18-y/")
+
+    def test_livecam_today_utc_midnight_ist_boundary(self):
+        """LiveCamRips timestamps after 18:30 UTC belong to the next calendar day in IST."""
+        from datetime import datetime, timezone
+        import engines.livecam as lc
+
+        class _FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                base = datetime(2026, 12, 14, 3, 30, 0, tzinfo=timezone.utc)  # 09:00 AM IST on Dec 14
+                return base.astimezone(tz) if tz else base.replace(tzinfo=None)
+
+        with patch("engines.livecam.datetime", _FixedDateTime):
+            # 19:00 UTC Dec 13 = 00:30 AM IST Dec 14 -> Today in IST!
+            self.assertTrue(lc.is_livecam_today("2026-12-13 19:00"))
+            self.assertFalse(lc.is_livecam_older_than_today("2026-12-13 19:00"))
+            # 18:00 UTC Dec 13 = 11:30 PM IST Dec 13 -> Yesterday in IST!
+            self.assertFalse(lc.is_livecam_today("2026-12-13 18:00"))
+            self.assertTrue(lc.is_livecam_older_than_today("2026-12-13 18:00"))
+
 
 if __name__ == "__main__":
     unittest.main()
